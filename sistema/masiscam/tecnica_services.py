@@ -519,6 +519,18 @@ def decidir_diagnostico(*,usuario,empresa,diagnostico_id,decision,motivo,clave):
     return result
 
 
+def referencias_en_baja(empresa):
+    """Ids de catálogos dados de baja definitiva (siguen existiendo por su historial, pero no son operativos)."""
+    from django.db.models import IntegerField
+    from django.db.models.functions import Cast
+    return Auditoria.objects.filter(empresa=empresa,accion='BIBLIOTECA_PLANO_BAJA').annotate(rid=Cast('objeto_id',IntegerField())).values('rid')
+
+
+def exigir_no_baja(ref):
+    if Auditoria.objects.filter(empresa_id=ref.empresa_id,accion='BIBLIOTECA_PLANO_BAJA',objeto_id=str(ref.pk)).exists():
+        raise ValidationError('El plano fue dado de baja del catálogo: no admite nuevas asociaciones.')
+
+
 def referencias_visibles(usuario,empresa):
     rol=autorizar_tecnica(usuario,empresa)
     qs=ReferenciaTecnica.objects.filter(empresa=empresa)
@@ -552,7 +564,7 @@ def referencias_visibles(usuario,empresa):
     # La procedencia histórica no invalida una publicación aplicable a un trabajo activo.
     # Los borradores sí permanecen limitados a expedientes operativos.
     return qs.filter(~Q(estado='BORRADOR') | Q(expediente_trabajo__isnull=True) |
-        Q(expediente_trabajo__in=ExpedienteMantenimiento.objects.filter(empresa=empresa))).distinct()
+        Q(expediente_trabajo__in=ExpedienteMantenimiento.objects.filter(empresa=empresa))).exclude(pk__in=referencias_en_baja(empresa)).distinct()
 
 
 
@@ -605,7 +617,7 @@ def catalogos_activos_compatibles(empresa, *, marca, modelo, ratio, rotacion, op
     newer = ReferenciaTecnica.objects.filter(empresa=empresa, codigo=OuterRef('codigo'),
         estado__in=['PUBLICADA', 'RETIRADA'], revision__gt=OuterRef('revision'))
     qs = ReferenciaTecnica.objects.filter(empresa=empresa, tipo='PLANO', estado='PUBLICADA',
-        expediente_trabajo__isnull=True).annotate(version_superada=Exists(newer)).filter(version_superada=False)
+        expediente_trabajo__isnull=True).exclude(pk__in=referencias_en_baja(empresa)).annotate(version_superada=Exists(newer)).filter(version_superada=False)
     for campo, valor in dict(marca=marca, modelo=modelo, ratio=ratio, rotacion=rotacion, operacion=operacion).items():
         qs = qs.filter(**{campo + '__iexact': (valor or '').strip()})
     return qs.order_by('codigo', '-revision')
@@ -622,7 +634,7 @@ def vincular_plano_compatible(*, usuario, empresa, equipo, referencia_id):
                      'Plano seleccionado por TALLER entre catálogos activos de configuración exacta.')
 
 def _parte_aplicable(parte,exp):
-    return parte.referencia.empresa_id==exp.empresa_id and parte.referencia.estado=='PUBLICADA' and parte.referencia.tipo=='PLANO' and AplicabilidadReferenciaEquipo.objects.filter(referencia=parte.referencia,equipo=exp.registro.equipo,activa=True).exists()
+    return parte.referencia.empresa_id==exp.empresa_id and not Auditoria.objects.filter(empresa_id=exp.empresa_id,accion='BIBLIOTECA_PLANO_BAJA',objeto_id=str(parte.referencia_id)).exists() and parte.referencia.estado=='PUBLICADA' and parte.referencia.tipo=='PLANO' and AplicabilidadReferenciaEquipo.objects.filter(referencia=parte.referencia,equipo=exp.registro.equipo,activa=True).exists()
 
 
 def plano_de_trabajo(ref, exp):
@@ -871,7 +883,7 @@ def opciones_catalogo(usuario, empresa):
     autorizar_tecnica(usuario, empresa, {'TALLER', 'ADMIN', 'OFICINA'})
     from django.db.models import Exists, OuterRef
     newer = ReferenciaTecnica.objects.filter(empresa=empresa, codigo=OuterRef('codigo'), estado__in=['PUBLICADA', 'RETIRADA'], revision__gt=OuterRef('revision'))
-    qs = ReferenciaTecnica.objects.filter(empresa=empresa, tipo='PLANO', estado='PUBLICADA', expediente_trabajo__isnull=True)
+    qs = ReferenciaTecnica.objects.filter(empresa=empresa, tipo='PLANO', estado='PUBLICADA', expediente_trabajo__isnull=True).exclude(pk__in=referencias_en_baja(empresa))
     qs = qs.annotate(superada=Exists(newer)).filter(superada=False)
     vistos, opciones = set(), []
     for fila in qs.order_by('marca', 'modelo', 'ratio', 'rotacion', 'operacion').values('marca', 'modelo', 'ratio', 'rotacion', 'operacion'):
@@ -895,6 +907,7 @@ def estado_referencia(*,usuario,empresa,referencia_id,estado,clave):
         autorizar_tecnica(usuario,empresa,{'ADMIN'})
     if estado == 'PUBLICADA' and obj.expediente_trabajo_id:
         validar_revisor_plano(usuario, obj)
+    exigir_no_baja(obj)
     if (obj.estado,estado) not in {('BORRADOR','PUBLICADA'),('PUBLICADA','RETIRADA')}:
         raise ValidationError('Transición de biblioteca no permitida.')
     documento_valido(obj.documento,empresa)
@@ -960,6 +973,7 @@ def guardar_componente(*,usuario,empresa,datos,clave,componente_id=None):
 def guardar_parte(*,usuario,empresa,referencia_id,datos,clave,parte_id=None,eliminar=False):
     _liblock(usuario,empresa,{'ADMIN','OFICINA'})
     ref=ReferenciaTecnica.objects.get(pk=referencia_id,empresa=empresa)
+    exigir_no_baja(ref)
     payload=dict(id=parte_id,referencia=ref.pk,datos=datos,eliminar=eliminar)
     old=_libretry(empresa,clave,'BIBLIOTECA_PARTE',payload)
     if old:
@@ -1002,6 +1016,7 @@ def aplicar_referencia(*,usuario,empresa,referencia_id,equipo_id,fundamento,clav
     if old:
         return AplicabilidadReferenciaEquipo.objects.get(pk=old)
     ref=ReferenciaTecnica.objects.get(pk=referencia_id,empresa=empresa)
+    exigir_no_baja(ref)
     equipo=Equipo.objects.filter(pk=equipo_id,proyecto__empresa=empresa).first()
     if not equipo or not fundamento.strip() or (activa and ref.estado!='PUBLICADA'):
         raise ValidationError('Referencia publicada, equipo de empresa y fundamento son obligatorios.')

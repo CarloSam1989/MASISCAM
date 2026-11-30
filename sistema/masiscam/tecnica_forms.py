@@ -130,7 +130,8 @@ class ReferenciaForm(BaseForm):
     def __init__(self,*args,empresa,**kwargs):
         super().__init__(*args,**kwargs)
         self.fields['documento_id'].queryset=Documento.objects.filter(proyecto__empresa=empresa,publico=False,categoria__in=['PLANOS','MANUALES']).exclude(estado_sincronizacion='ARCHIVADO')
-        self.fields['sustituye_id'].queryset=ReferenciaTecnica.objects.filter(empresa=empresa)
+        from .tecnica_services import referencias_en_baja
+        self.fields['sustituye_id'].queryset=ReferenciaTecnica.objects.filter(empresa=empresa).exclude(pk__in=referencias_en_baja(empresa))
 
 
 class ComponenteForm(BaseForm):

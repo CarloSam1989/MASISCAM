@@ -54,15 +54,36 @@ class BajaPlanoTests(TestCase):
         self.eliminar(clave=clave)
         self.assertEqual(Auditoria.objects.filter(accion='BIBLIOTECA_PLANO_ELIMINADO').count(), 1)
 
-    def test_plano_utilizado_en_diagnostico_se_conserva_y_explica_la_dependencia(self):
+    def test_plano_con_expediente_historico_queda_en_baja_y_desaparece_de_todo_selector(self):
+        from .tecnica_services import referencias_visibles, exigir_no_baja
         pieza = PiezaRequerida.objects.create(diagnostico=self.diag, parte=self.parte, origen='BIBLIOTECA',
             descripcion='Pieza QA', cantidad=1, condicion='QA', accion='EVALUAR')
         self.assertTrue(ps.dependencias_plano(self.ref))
-        with self.assertRaisesMessage(ValidationError, self.exp.numero):
-            self.eliminar()
+        self.assertIn(self.ref.pk, referencias_visibles(self.planta, self.empresa).values_list('pk', flat=True))
+        clave = uuid.uuid4()
+        r = self.eliminar(clave=clave)
+        self.assertEqual([x['id'] for x in r['bajas']], [self.ref.pk]); self.assertEqual(r['eliminados'], [])
+        self.assertIn(self.exp.numero, ' '.join(r['bajas'][0]['motivos']))
+        # El historial sigue íntegro: registro, partes, documento y la pieza del diagnóstico.
         self.assertTrue(ReferenciaTecnica.objects.filter(pk=self.ref.pk).exists())
+        self.assertTrue(ParteReferenciaTecnica.objects.filter(pk=self.parte.pk).exists())
         self.assertTrue(PiezaRequerida.objects.filter(pk=pieza.pk).exists())
-        self.assertFalse(Auditoria.objects.filter(accion='BIBLIOTECA_PLANO_ELIMINADO').exists())
+        self.assertTrue(Documento.objects.filter(pk=self.ref.documento_id).exists())
+        # Ya no aparece en ningún listado ni selector, para ningún rol.
+        for u in (self.planta, self.oficina, self.tecnico):
+            self.assertNotIn(self.ref.pk, referencias_visibles(u, self.empresa).values_list('pk', flat=True))
+        self.client.force_login(self.planta)
+        self.assertNotIn(self.ref.pk, [x.pk for x in self.client.get(reverse('masiscam:biblioteca')).context['referencias']])
+        self.assertEqual(self.client.get(reverse('masiscam:biblioteca_referencia', args=[self.ref.pk])).status_code, 404)
+        # No admite nuevas asociaciones.
+        with self.assertRaises(ValidationError): exigir_no_baja(self.ref)
+        from . import tecnica_services as t
+        with self.assertRaises(ValidationError):
+            t.aplicar_referencia(usuario=self.planta, empresa=self.empresa, referencia_id=self.ref.pk, equipo_id=self.exp.registro.equipo_id, fundamento='x', clave=uuid.uuid4())
+        # Doble ejecución: no duplica la baja.
+        self.eliminar(clave=clave)
+        self.assertEqual(Auditoria.objects.filter(accion='BIBLIOTECA_PLANO_BAJA').count(), 1)
+        self.assertEqual(Auditoria.objects.filter(accion='BIBLIOTECA_PLANO_ELIMINADO').count(), 1)
 
     def test_solo_administrador_y_mismo_tenant(self):
         for user in (self.oficina, self.tecnico):
@@ -80,25 +101,39 @@ class BajaPlanoTests(TestCase):
         from django.db.models import ProtectedError
         with self.assertRaises((PermissionDenied, ProtectedError)):
             ReferenciaTecnica.objects.filter(pk=self.ref.pk).first().delete()
-        with transaction.atomic(), self.assertRaises(DatabaseError):
+        with self.assertRaises(DatabaseError), transaction.atomic():
             from django.db import connection
             with connection.cursor() as cur:
                 cur.execute('DELETE FROM masiscam_referenciatecnica WHERE id=%s', [self.ref.pk])
 
-    def test_boton_visible_solo_para_administrador_con_confirmacion(self):
+    def test_boton_rojo_eliminar_en_lista_y_detalle_solo_administrador_con_confirmacion(self):
+        lista = reverse('masiscam:biblioteca')
         url = reverse('masiscam:biblioteca_referencia', args=[self.ref.pk])
         self.client.force_login(self.planta)
-        html = self.client.get(url).content.decode()
-        self.assertIn('Eliminar plano', html)
-        self.assertIn('confirm(', html)
+        html = self.client.get(lista).content.decode()
+        self.assertIn('btn btn-sm btn-danger', html)
+        self.assertIn('value="eliminar_plano"', html)
         self.assertIn(f'revisión {self.ref.revision}', html)
-        self.client.force_login(self.oficina)
-        self.assertNotIn('Eliminar plano', self.client.get(url).content.decode())
-        # La vista elimina, redirige a la biblioteca y no deja el plano.
+        self.assertIn('confirm(', html)
+        self.assertIn('value="eliminar_plano"', self.client.get(url).content.decode())
+        for user in (self.oficina, self.tecnico):
+            self.client.force_login(user)
+            self.assertNotIn('eliminar_plano', self.client.get(lista).content.decode())
+        self.client.force_login(self.oficina)   # y el servidor lo rechaza aunque se fuerce el POST
+        self.client.post(url, dict(op='eliminar_plano', clave=str(uuid.uuid4())))
+        self.assertTrue(ReferenciaTecnica.objects.filter(pk=self.ref.pk).exists())
         self.client.force_login(self.planta)
         r = self.client.post(url, dict(op='eliminar_plano', clave=str(uuid.uuid4())))
         self.assertEqual(r.status_code, 302)
         self.assertFalse(ReferenciaTecnica.objects.filter(pk=self.ref.pk).exists())
+        self.assertNotIn(self.ref.pk, [x.pk for x in self.client.get(lista).context['referencias']])
+
+    def test_archivo_en_drive_se_informa_como_pendiente_sin_afirmar_borrado_remoto(self):
+        Documento.objects.filter(pk=self.ref.documento_id).update(drive_file_id='DRIVE-QA-001')
+        r = self.eliminar()
+        self.assertEqual([d['drive_file_id'] for d in r['drive_pendiente']], ['DRIVE-QA-001'])
+        evento = Auditoria.objects.get(accion='BIBLIOTECA_PLANO_ELIMINADO')
+        self.assertEqual(evento.detalle['drive_pendiente'][0]['drive_file_id'], 'DRIVE-QA-001')
 
 
 @override_settings(**FLAGS_OF)
@@ -265,3 +300,59 @@ class InformeFinalLimpioTests(HastaHojaMixin, OficinaFixture, TestCase):
             self.assertIn(obligatorio, pdf)
         self.assertIn('ni afirman conformidad técnica', pdf.replace('\n', ' '))   # aclaración jurídica conservada, una sola vez
         self.assertEqual(pdf.replace('\n', ' ').count('ni afirman conformidad técnica'), 1)
+
+
+import os
+from unittest import skipUnless
+from django.conf import settings
+from django.contrib.staticfiles.testing import StaticLiveServerTestCase
+from django.test import Client
+
+
+@skipUnless(os.environ.get('MASISCAM_BROWSER_TESTS') == '1', 'Navegador aislado explícito')
+@override_settings(**qa.FLAGS)
+class BajaPlanoNavegadorTests(StaticLiveServerTestCase):
+    def setUp(self):
+        qa.fixture(self)
+
+    def cookie(self, user):
+        c = Client(); c.force_login(user)
+        return c.cookies[settings.SESSION_COOKIE_NAME].value
+
+    @__import__('unittest.mock').mock.patch.dict(os.environ, {'DJANGO_ALLOW_ASYNC_UNSAFE': 'true'})   # consultas al ORM mientras el navegador está abierto
+    def test_eliminar_con_confirmacion_en_escritorio_y_movil_y_sin_boton_para_otros_roles(self):
+        from playwright.sync_api import sync_playwright, expect
+        pieza = PiezaRequerida.objects.create(diagnostico=self.diag, parte=self.parte, origen='BIBLIOTECA',
+            descripcion='Pieza QA', cantidad=1, condicion='QA', accion='EVALUAR')
+        lista = self.live_server_url + reverse('masiscam:biblioteca')
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='msedge', headless=True)
+            try:
+                for ancho in (1440, 390):
+                    for user, ve in ((self.oficina, False), (self.planta, True)):
+                        ctx = browser.new_context(viewport=dict(width=ancho, height=900))
+                        ctx.add_cookies([dict(name=settings.SESSION_COOKIE_NAME, value=self.cookie(user), url=self.live_server_url)])
+                        page = ctx.new_page(); page.goto(lista)
+                        boton = page.get_by_role('button', name='Eliminar')
+                        if not ve:
+                            expect(boton).to_have_count(0)
+                        else:
+                            expect(boton.first).to_be_visible()
+                            self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'), f'desborda a {ancho}px')
+                            mensajes = []
+                            page.once('dialog', lambda d: (mensajes.append(d.message), d.dismiss()))
+                            boton.first.click()
+                            self.assertIn(f'revisión {self.ref.revision}', mensajes[0]); self.assertIn(self.ref.titulo, mensajes[0])
+                            self.assertTrue(ReferenciaTecnica.objects.filter(pk=self.ref.pk).exists())   # cancelar no borra
+                            if ancho == 390:
+                                page.once('dialog', lambda d: d.accept())
+                                boton.first.click()
+                                expect(page.locator('[data-masiscam-message]').first).to_contain_text('Dado de baja del catálogo')   # el aviso se transforma en notificación: se comprueba su contenido
+                                expect(page.locator('table')).not_to_contain_text(self.ref.codigo)
+                        page.wait_for_load_state('networkidle'); ctx.close()
+            finally:
+                try: browser.close()
+                except Exception: pass
+        self.assertTrue(ReferenciaTecnica.objects.filter(pk=self.ref.pk).exists())   # histórico conservado
+        self.assertTrue(PiezaRequerida.objects.filter(pk=pieza.pk).exists())
+        self.assertEqual(Auditoria.objects.filter(accion='BIBLIOTECA_PLANO_BAJA').count(), 1)

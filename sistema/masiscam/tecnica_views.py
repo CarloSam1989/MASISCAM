@@ -303,6 +303,18 @@ def biblioteca(request):
     return render(request,'masiscam/tecnica_biblioteca.html',dict(referencias=pagina,pagina=pagina,rol_tecnico=_role(request)))
 
 
+def _mensajes_baja(request,resultado,ref):
+    """Resume qué se eliminó, qué se dio de baja por su historial y qué archivo remoto queda pendiente."""
+    if not resultado:
+        messages.info(request,'La eliminación ya se había registrado.');return
+    el=', '.join(f"{x['codigo']} r{x['revision']}" for x in resultado['eliminados'])
+    ba=', '.join(f"{x['codigo']} r{x['revision']}" for x in resultado['bajas'])
+    if el: messages.success(request,f'Eliminado definitivamente: {el}.')
+    if ba: messages.warning(request,f'Dado de baja del catálogo (se conserva su historial, ya no es operativo): {ba}.')
+    for d in resultado['drive_pendiente']:
+        messages.warning(request,f"Pendiente eliminar manualmente en Google Drive: «{d['titulo']}» (r{d['revision']}, id {d['drive_file_id']}). No se verificó ni se borró de forma remota.")
+
+
 @require_http_methods(['GET','POST'])
 @local
 @masiscam_access_required
@@ -371,11 +383,11 @@ def biblioteca_referencia(request,pk):
             form=BaseForm(request.POST)
             if form.is_valid():
                 try:
-                    eliminar_plano(usuario=request.user,empresa=request.empresa_activa,referencia_id=pk,clave=form.cleaned_data['clave'])
+                    resultado=eliminar_plano(usuario=request.user,empresa=request.empresa_activa,referencia_id=pk,clave=form.cleaned_data['clave'])
                 except (ValidationError,IntegrityError,OSError,ObjectDoesNotExist) as exc:
                     messages.error(request,' '.join(getattr(exc,'messages',None) or ['No se pudo eliminar el plano.']))
                     return redirect('masiscam:biblioteca_referencia',pk=pk)
-                messages.success(request,f'Plano {ref.codigo} r{ref.revision} eliminado.')
+                _mensajes_baja(request,resultado,ref)
                 return redirect('masiscam:biblioteca')
         datos_post=request.POST
         if action=='parte' and request.POST.get('campos') and request.POST.get('parte_id','').isdecimal():
@@ -441,7 +453,7 @@ def biblioteca_referencia(request,pk):
         historial.sort(key=lambda e:e.pk,reverse=True)
     filas=[(p,uuid.uuid4()) for p in ref.partes.order_by('pk')] if editable else []
     bloqueos=[]
-    if _role(request)=='ADMIN' and ref.tipo=='PLANO':
+    if _role(request)=='ADMIN':
         from .plano_services import dependencias_plano
         bloqueos=dependencias_plano(ref)
     return render(request,'masiscam/tecnica_referencia.html',dict(referencia=ref,bloqueos_baja=bloqueos,forms=forms,rol_tecnico=_role(request),clave=uuid.uuid4(),
