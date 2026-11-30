@@ -176,8 +176,9 @@ class PlanoDinamicoTests(DinamicoFixture, TestCase):
         self.assertEqual(self.diag.piezas.count(),1)
         self.assertEqual(self.diag.piezas.get().fotografias.count(),1)
         response=self.client.get(self.url)
-        for text in ('Seleccionar piezas','Continuar al diagnóstico'):
-            self.assertContains(response,text)
+        self.assertContains(response,'>Seleccionar piezas</a>',count=1)   # un único botón de acción (el nombre del paso del stepper no es un botón): sin duplicados
+        self.assertNotContains(response,'Continuar al diagnóstico')   # el diagnóstico se abre desde el flujo, sin botón duplicado
+        self.assertContains(response,'id="mf-diagnostico"')   # el formulario de diagnóstico sigue disponible en la página
         self.assertNotContains(response,'Enviar a OFICINA')  # solo aparece tras validar el diagnóstico
         for text in ('Subir plano PDF','Agregar pieza manualmente','ADMINISTRADOR debe','detalles-tecnicos'):
             self.assertNotContains(response,text)

@@ -197,9 +197,9 @@ class ExperienciaBrowserTests(StaticLiveServerTestCase):
                 expect(page.get_by_role('button',name='Iniciar inspección')).to_have_count(0)   # el botón antiguo ya no existe
                 button=page.locator('.mf-next').get_by_role('button',name='Seleccionar piezas',exact=True)   # «Siguiente paso»
                 expect(button).to_have_count(1)
-                select=page.locator('nav').get_by_role('button',name='Seleccionar piezas',exact=True)   # el acceso inferior se mantiene fuera de la tarjeta
                 expect(button).to_be_enabled()
-                expect(select).to_be_enabled()
+                expect(page.get_by_role('button',name='Seleccionar piezas',exact=True)).to_have_count(1)   # sin botones duplicados abajo
+                expect(page.get_by_role('link',name='Continuar al diagnóstico')).to_have_count(0)
                 form=button.locator('xpath=ancestor::form')
                 self.assertEqual(form.get_attribute('action'),reverse('masiscam:flujo_detalle',args=[exp.pk]))
                 self.assertEqual(form.locator('[name=csrfmiddlewaretoken]').count(),1)
@@ -241,8 +241,8 @@ class ExperienciaBrowserTests(StaticLiveServerTestCase):
                 # el botón sigue deshabilitado y el error real se muestra (no se oculta).
                 # En la selección ya no hay envío: se continúa al diagnóstico y el envío aparece tras validarlo.
                 expect(page.get_by_role('button',name='Enviar a OFICINA',exact=True)).to_have_count(0)
-                expect(page.get_by_role('link',name='Continuar al diagnóstico')).to_be_visible()
-                unico=page.locator('#mf-diagnostico')
+                expect(page.get_by_role('link',name='Continuar al diagnóstico')).to_have_count(0)   # botón duplicado eliminado: el diagnóstico sigue en esta misma pantalla
+                unico=page.locator('#mf-diagnostico'); expect(unico).to_be_visible()
                 for nombre,valor in (('ins-estado_fisico','Estado QA'),('ins-condiciones_generales','Condiciones QA'),('ins-hallazgos','Hallazgos QA'),
                         ('fallas','Falla QA'),('causas','Causa QA'),('componentes_afectados','Componentes QA'),('recomendaciones','Recomendación QA'),('conclusiones','Conclusión QA')):
                     unico.locator(f'[name={nombre}]').fill(valor)

@@ -143,7 +143,8 @@ class PlanoBrowserTests(StaticLiveServerTestCase):
                     expect(page.locator('#pl-position-dialog')).not_to_be_visible(timeout=15000)
                     if width<992:
                         page.get_by_role('tab',name=re.compile('Seleccionados')).click()
-                    expect(page.locator('#pl-selected-list')).to_contain_text('2.5 unidad QA')
+                    expect(page.locator('#pl-selected-list')).to_contain_text('2.5')
+                    expect(page.locator('#pl-selected-list')).not_to_contain_text('unidad QA')   # la unidad ya no se muestra al usuario (solo la cantidad)
                     self.assertEqual(en_hilo(lambda: self.diag.piezas.count()),1)
                     page.locator('#pl-selected-list').get_by_role('button',name='Editar',exact=True).last.click()
                     page.locator('#pl-position-quantity').fill('3')
