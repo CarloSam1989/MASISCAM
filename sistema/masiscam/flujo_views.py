@@ -149,6 +149,7 @@ def contexto(request,exp,errores=None):
         for version in o.PropuestaComercial.objects.filter(expediente=exp).prefetch_related('evidencias__documento').order_by('-version'):
             documentos_comerciales.append(dict(id=version.pk,version=version.version,referencia=version.snapshot.get('presupuesto_referencia',''),
                 actual=bool(prop and version.pk==prop.pk), fecha=version.creado_en,
+                fecha_cotizacion=version.snapshot.get('cotizacion',{}).get('fecha',''),factura=version.snapshot.get('cotizacion',{}).get('factura') or {},
                 total=version.snapshot.get('cotizacion',{}).get('total',''),
                 pdf=next((ev for ev in version.evidencias.all() if ev.clave==uuid.uuid5(version.clave,'cotizacion-pdf-v1')),
                     next((ev for ev in version.evidencias.all() if ev.documento.tipo_mime=='application/pdf'),None)),

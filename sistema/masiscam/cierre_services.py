@@ -169,6 +169,9 @@ def snapshot(exp,formato=2):
         result['cotizacion'] = dict(referencia=auth.propuesta.snapshot.get('presupuesto_referencia',''),
             alcance=auth.propuesta.alcance, version=auth.propuesta.version, decision=auth.decision,
             fecha_cliente=auth.fecha_cliente.isoformat(), responsable=auth.autor.username)
+        datos_cot=auth.propuesta.snapshot.get('cotizacion') or {}
+        if v2 and datos_cot.get('fecha'):   # cotizaciones anteriores no los tienen: su snapshot no cambia
+            result['cotizacion'].update(fecha_cotizacion=datos_cot['fecha'],factura=datos_cot.get('factura') or {})
         for evidencia in auth.propuesta.evidencias.all():
             t.documento_valido(evidencia.documento,exp.empresa)
             agregar(result['anexos'],'Presupuesto documentado',evidencia.documento_id,evidencia.documento.hash_sha256)

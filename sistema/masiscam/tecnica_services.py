@@ -633,11 +633,11 @@ def plano_de_trabajo(ref, exp):
 def _concepto_valido(datos):
     from .tecnica_models import ConceptoTecnico
     tipo = str(datos.get('tipo', '')).strip().upper()
-    descripcion = str(datos.get('descripcion', '')).strip(); unidad = str(datos.get('unidad', '')).strip()
+    descripcion = str(datos.get('descripcion', '')).strip(); unidad = str(datos.get('unidad', '') or 'servicio').strip()
     if tipo not in {t for t, _ in ConceptoTecnico.TIPOS}:
         raise ValidationError('Indique el tipo: mantenimiento, reparación, servicio o consumible.')
     if not descripcion or len(descripcion) > 500 or not unidad or len(unidad) > 40:
-        raise ValidationError('Descripción y unidad son obligatorias; no se inventan para completar la cotización.')
+        raise ValidationError('La descripción es obligatoria y no se inventa para completar la cotización.')
     try:
         cantidad = Decimal(str(datos.get('cantidad')))
     except (InvalidOperation, ValueError):
@@ -703,8 +703,6 @@ def _validar_pieza(p):
     for name in ('descripcion','condicion','accion'):
         if not getattr(p,name).strip():
             raise ValidationError(f'Indique {name} de la pieza.')
-    if not p.unidad.strip() and not p.motivo_unidad_pendiente.strip():
-        raise ValidationError('Indique unidad real o motivo de unidad pendiente.')
     if p.origen=='MANUAL' and not p.motivo_manual.strip():
         raise ValidationError('Documente el contexto de registro manual.')
 

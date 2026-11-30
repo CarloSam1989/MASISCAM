@@ -137,23 +137,65 @@ class HojaCalibracionForm(FormatoCalibracionForm):
         self.precargados=[]
         for n,(codigo,nombre,grupo,no_negativo) in enumerate(servicios.PARAMETROS_HOJA):
             campo=self.fields[f'param_{n}'];campo.label=nombre
+            if codigo in ('BACKLASH','TOLERANCIA'): campo.widget.attrs['data-calc']=codigo.lower()
             if no_negativo: campo.widget.attrs['min']='0'
             if (calibracion.parametros or {}).get(codigo) in (None,'') and codigo in servicios.CAMPOS_REFERENCIA and previos.get(codigo) not in (None,''):
                 campo.initial=previos[codigo];self.precargados.append(nombre)
         valores={m.punto:m.valor for m in calibracion.mediciones.all()}
         for n,fila in enumerate(calibracion.plantilla.definicion['mediciones']):
-            campo=self.fields[f'medicion_{n}'];campo.label=f'Medición {n+1}'
+            campo=self.fields[f'medicion_{n}'];campo.label=f'Medición {n+1}';campo.widget.attrs['data-calc']='medicion'
             if valores.get(fila['codigo']) is not None: campo.initial=servicios._decimal_texto(valores[fila['codigo']])   # sin ceros de relleno
         self._bound_fields_cache={}   # las etiquetas cambiaron: se vuelven a crear los campos enlazados
         nombres={codigo:nombre for nombre,codigo in self.parametros}
         self.bf_unidad_longitud=self['unidad_longitud'];self.bf_unidad_presion=self['unidad_presion']
-        self.bf_shims=[self[nombres[c]] for c in ('SHIM-VS','SHIM-VI','SHIM-H')]
-        self.bf_datos=[self[nombres[c]] for c in ('BACKLASH','TOLERANCIA','CAL-TOTAL','MINIMO','MAXIMO')]
+        # Shims dinámicos y datos derivados (total de calibración, mínimo, máximo): no son campos editables; el servidor los calcula.
+        for codigo in servicios.CODIGOS_SHIM+servicios.CALCULADOS:
+            self.fields.pop(nombres[codigo],None)
+        self.parametros=[(n,c) for n,c in self.parametros if c not in servicios.CODIGOS_SHIM+servicios.CALCULADOS]
+        self._bound_fields_cache={}
+        self.bf_datos=[self[nombres[c]] for c in ('BACKLASH','TOLERANCIA')]
+        self.shims_iniciales=self._shims_para_mostrar(calibracion)
         self.bf_presiones=[self[nombres[c]] for c in ('PRES-V','PRES-H')]
         self.bf_mediciones=[(n,self[nombre]) for n,(nombre,_) in enumerate(self.puntos,1)]
+        self.calculos=servicios.calcular_hoja(calibracion.parametros or {},[m.valor for m in calibracion.mediciones.all()])
         if not self.is_bound and calibracion.fecha is None:
             from django.utils import timezone
             self.initial['fecha']=timezone.localtime().replace(second=0,microsecond=0)   # propuesta: la fecha de hoy; el técnico puede cambiarla
+
+    def _shims_para_mostrar(self,calibracion):
+        from . import calibracion_services as servicios
+        if self.is_bound:   # conserva lo escrito aunque haya errores
+            pos=self.data.getlist('shim_posicion');esp=self.data.getlist('shim_espesor')
+            filas=[dict(posicion=p,espesor=e) for p,e in zip(pos,esp)]
+        else:
+            p=calibracion.parametros or {}
+            filas=[dict(posicion=x['posicion'],espesor=servicios._decimal_texto(Decimal(x['espesor']))) for x in p.get('_shims') or []]
+            if not filas and '_shims' not in p:   # hoja anterior con tres posiciones fijas
+                filas=[dict(posicion=n,espesor=servicios._decimal_texto(Decimal(p[k]))) for k,n in zip(servicios.CODIGOS_SHIM,('Vertical superior','Vertical inferior','Horizontal')) if p.get(k) not in (None,'')]
+        return filas or [dict(posicion='',espesor='')]
+
+
+    def _limpiar_shims(self,data):
+        from .campos import normalizar_decimal
+        filas=[]
+        for n,(pos,esp) in enumerate(zip(self.data.getlist('shim_posicion'),self.data.getlist('shim_espesor')),1):
+            pos=(pos or '').strip();esp=normalizar_decimal((esp or '').strip())
+            if not pos and not esp: continue
+            if not esp:
+                self.add_error(None,f'Shim {n}: indique el espesor.');continue
+            try: valor=Decimal(esp)
+            except InvalidOperation: self.add_error(None,f'Shim {n}: el espesor debe ser un número.');continue
+            if not valor.is_finite() or valor<0: self.add_error(None,f'Shim {n}: el espesor no puede ser negativo.');continue
+            if len(pos)>80: self.add_error(None,f'Shim {n}: la identificación es demasiado larga.');continue
+            filas.append(dict(posicion=pos or f'Shim {len(filas)+1}',espesor=format(valor,'f')))
+        if len(filas)>30: self.add_error(None,'Máximo 30 shims.')
+        self.shims=filas
+
+    def clean(self):
+        data=super().clean()
+        self._limpiar_shims(data)
+        return data
+
 
 
 class MedicionForm(BaseForm):

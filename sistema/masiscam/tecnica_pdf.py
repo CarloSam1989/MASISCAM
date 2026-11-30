@@ -64,11 +64,11 @@ def construir_informe(snapshot,fotografias=()):
         if snapshot['diagnostico'].get(name):
             story.extend([p(label,heading),p(snapshot['diagnostico'][name])])
     story.append(section('4. Repuestos requeridos y referencias técnicas'))
-    rows=[['Descripción / parte','Cantidad / unidad','Condición / acción','Fuente / plano']]
+    rows=[['Descripción / parte','Cantidad','Condición / acción','Fuente / plano']]
     for pieza in snapshot['piezas']:
         ref=pieza.get('referencia') or {}
         rows.append([f"{pieza['descripcion']}\nParte: {pieza['numero_parte'] or 'Identificación pendiente'}",
-            f"{pieza['cantidad']} {pieza['unidad'] or 'Unidad pendiente'}\n{pieza['motivo_unidad_pendiente']}",
+            f"{pieza['cantidad']}",
             f"{pieza['condicion']}\n{pieza['accion']}\n{pieza.get('observaciones','')}",
             f"{pieza['origen']}\n{ref.get('referencia','')} r{ref.get('revision','')} {ref.get('posicion','')}\n{ref.get('hash','')}"])
     if len(rows)>1:

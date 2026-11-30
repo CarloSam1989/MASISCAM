@@ -186,7 +186,9 @@ def revision(request,pk):
                 from django.core.files.uploadedfile import UploadedFile
                 params={code:data.pop(name) for name,code in form.parametros}
                 puntos={code:data.pop(name) for name,code in form.puntos}
-                if ficha: params['_unidades']=dict(longitud=data.pop('unidad_longitud'),presion=data.pop('unidad_presion'))
+                if ficha:
+                    params['_unidades']=dict(longitud=data.pop('unidad_longitud'),presion=data.pop('unidad_presion'))
+                    params['_shims']=form.shims
                 clave=data.pop('clave');version=data.pop('version')
                 generar=request.POST.get('accion') in {'informe','generar'}
                 adjunto=dict(clase=data.pop('evidencia_clase') or 'FOTO',leyenda=data.pop('evidencia_leyenda'),archivo=data.pop('evidencia_archivo'))

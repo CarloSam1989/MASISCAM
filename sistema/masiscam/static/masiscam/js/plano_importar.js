@@ -14,7 +14,7 @@ if (form) {
       const body = document.querySelector('#pl-import-rows'); body.replaceChildren();
       for (const row of result.filas) {
         const tr = document.createElement('tr');
-        for (const name of ['posicion','numero_parte','descripcion','unidad','cantidad_referencia','pagina']) {
+        for (const name of ['posicion','numero_parte','descripcion','cantidad_referencia','pagina']) {
           const td = document.createElement('td'); td.textContent = row[name] || (name==='cantidad_referencia' ? 'No consta' : 'Por verificar'); tr.append(td);
         }
         body.append(tr);

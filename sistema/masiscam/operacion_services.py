@@ -448,7 +448,7 @@ def componentes_autorizados(exp):
 
 
 def _texto_trabajos(items):
-    return chr(10).join('• '+i['descripcion']+((' ('+i['cantidad']+' '+i['unidad']+')') if i['cantidad'] else '') for i in items)
+    return chr(10).join('• '+i['descripcion']+((' ('+i['cantidad']+')') if i['cantidad'] else '') for i in items)
 
 
 def _hecho(exp, llave):

@@ -548,7 +548,7 @@ class HojaCalibracionTests(HojaBase,TestCase):
 
     def test_rangos_unidades_precision_y_campos_obligatorios(self):
         c=self.abrir()
-        for parametros in (dict(BACKLASH='-0.1'),{'SHIM-H':'-1'},{'PRES-V':'-5'},dict(MINIMO='0.5',MAXIMO='0.1'),dict(_unidades=dict(longitud='cm',presion='psi')),
+        for parametros in (dict(BACKLASH='-0.1'),{'SHIM-H':'-1'},{'PRES-V':'-5'},{'_shims':[dict(posicion='A',espesor='-1')]},dict(_unidades=dict(longitud='cm',presion='psi')),
                 dict(_unidades=dict(longitud='mm',presion='atm')),dict(BACKLASH='0.1234567890123'),dict(BACKLASH='abc'),dict(DESCONOCIDO='1')):
             with self.subTest(parametros=parametros),self.assertRaises(ValidationError):
                 self.llenar(c,parametros=parametros)
@@ -557,9 +557,11 @@ class HojaCalibracionTests(HojaBase,TestCase):
             with self.subTest(punto=punto,valor=valor),self.assertRaises(ValidationError):
                 s.medir(usuario=self.tecnico,empresa=self.empresa,calibracion_id=c.pk,version=c.version_edicion,clave=uuid.uuid4(),punto=punto,valor=valor)
         self.assertFalse(c.mediciones.exists())
-        # Mínimo y máximo negativos sí se admiten (referencias con signo), siempre que mínimo ≤ máximo.
-        c=self.llenar(c,mediciones=13,parametros=dict(MINIMO='-0.05',MAXIMO='0.2',**{'PRES-H':None}))
+        # Mínimo y máximo los calcula el servidor con las mediciones registradas (nunca lo que envíe el navegador).
+        c=self.llenar(c,mediciones=13,parametros=dict(MINIMO='-9',MAXIMO='99',**{'PRES-H':None}))
         self.assertEqual((c.estado,c.mediciones.count()),('EN_PROCESO',13))
+        self.assertEqual((Decimal(c.parametros['MINIMO']),Decimal(c.parametros['MAXIMO'])),(Decimal('0.11'),Decimal('0.23')))
+        self.assertEqual(Decimal(c.parametros['CAL-TOTAL']),Decimal('0.17'))   # backlash 0.12 + tolerancia 0.05
         # «Guardar avance» admite una hoja parcial; generarla exige todo y dice exactamente qué falta.
         with self.assertRaises(ValidationError) as error: self.finalizar(c)
         mensaje=' '.join(error.exception.messages);self.assertIn('Presión eje horizontal',mensaje);self.assertIn('Mediciones 14, 15, 16',mensaje)

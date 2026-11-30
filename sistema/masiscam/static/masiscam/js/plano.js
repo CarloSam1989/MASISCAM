@@ -178,7 +178,7 @@ if (root) {
     list(); markers(); centrarMarcador();
     const detail = $('#pl-detail'); detail.replaceChildren();
     detail.append(el('h3', `Posición ${part.posicion} · ${part.codigo || 'Código pendiente'}`), el('p', part.descripcion),
-      el('p', `Fuente: ${quantity(part.cantidad) || 'cantidad no indicada'} ${part.unidad || '· unidad pendiente'}. La cantidad requerida debe indicarse expresamente.`));
+      el('p', `Fuente: ${quantity(part.cantidad) || 'cantidad no indicada'}. La cantidad requerida debe indicarse expresamente.`));
     if (state.data.seleccionable && !state.configuring) {
       const button = el('button', 'Agregar al diagnóstico', 'btn btn-primary'); button.type = 'button';
       button.addEventListener('click', () => openPiece(part)); detail.append(button);
@@ -208,7 +208,7 @@ if (root) {
       const card = el('article', undefined, 'pl-selected-card');
       card.dataset.parte = piece.parte;
       card.append(el('strong', piece.codigo || piece.descripcion), el('p', piece.descripcion),
-        el('p', `${quantity(piece.cantidad)} ${piece.unidad} · ${piece.accion}`), el('p', piece.condicion));
+        el('p', `${quantity(piece.cantidad)} · ${piece.accion}`), el('p', piece.condicion));
       if (piece.observaciones) card.append(el('p', piece.observaciones));
       const source = piece.snapshot;
       if (source.referencia) card.append(el('small', `${source.referencia} r${source.revision} · posición ${source.posicion}${source.plano ? ` · mapa v${source.plano.version}, página ${source.plano.pagina}` : ' · selección por listado'}`));
@@ -373,7 +373,7 @@ if (root) {
     positionForm.elements.observaciones.value = piece?.observaciones || '';
     positionForm.elements.pieza_id.value = piece?.id || '';
     positionForm.elements.posicion_plano_id.value = point?.id || piece?.posicion || '';
-    positionForm.elements.unidad.required = !ubicada;positionForm.elements.condicion.required = !ubicada;
+    positionForm.elements.condicion.required = !ubicada;
     positionForm.dataset.parte = part?.id || '';
     const existing = $('#pl-position-existing');existing.replaceChildren();
     for (const photo of piece?.fotos || []) {

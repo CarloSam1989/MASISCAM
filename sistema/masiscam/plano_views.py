@@ -265,7 +265,7 @@ class SeleccionForm(BaseForm):
     parte_id = forms.IntegerField(min_value=1)
     posicion_plano_id = forms.IntegerField(min_value=1, required=False)
     cantidad = DecimalFlexible(max_digits=20, decimal_places=6, min_value=Decimal('0.000001'))
-    unidad = forms.CharField(max_length=80)
+    unidad = forms.CharField(max_length=80, required=False)
     condicion = forms.CharField(max_length=20000)
     accion = forms.ChoiceField(choices=[(s, s) for s in ('REEMPLAZAR', 'REPARAR', 'REUTILIZAR', 'EVALUAR')])
     observaciones = forms.CharField(max_length=20000, required=False)

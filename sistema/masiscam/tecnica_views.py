@@ -366,6 +366,17 @@ def biblioteca_referencia(request,pk):
     if request.method=='POST':
         action=request.POST.get('op')
         svc.autorizar_tecnica(request.user,request.empresa_activa,{'ADMIN', 'OFICINA'} if action in {'parte','quitar_parte','PUBLICADA','revision'} else {'ADMIN'})
+        if action=='eliminar_plano':
+            from .plano_services import eliminar_plano
+            form=BaseForm(request.POST)
+            if form.is_valid():
+                try:
+                    eliminar_plano(usuario=request.user,empresa=request.empresa_activa,referencia_id=pk,clave=form.cleaned_data['clave'])
+                except (ValidationError,IntegrityError,OSError,ObjectDoesNotExist) as exc:
+                    messages.error(request,' '.join(getattr(exc,'messages',None) or ['No se pudo eliminar el plano.']))
+                    return redirect('masiscam:biblioteca_referencia',pk=pk)
+                messages.success(request,f'Plano {ref.codigo} r{ref.revision} eliminado.')
+                return redirect('masiscam:biblioteca')
         datos_post=request.POST
         if action=='parte' and request.POST.get('campos') and request.POST.get('parte_id','').isdecimal():
             # Guardado parcial: solo se aplican los campos modificados; el resto conserva el valor vigente
@@ -429,7 +440,11 @@ def biblioteca_referencia(request,pk):
             detalle__referencia__in=codigo_revs).select_related('usuario').order_by('-pk')[:200])
         historial.sort(key=lambda e:e.pk,reverse=True)
     filas=[(p,uuid.uuid4()) for p in ref.partes.order_by('pk')] if editable else []
-    return render(request,'masiscam/tecnica_referencia.html',dict(referencia=ref,forms=forms,rol_tecnico=_role(request),clave=uuid.uuid4(),
+    bloqueos=[]
+    if _role(request)=='ADMIN' and ref.tipo=='PLANO':
+        from .plano_services import dependencias_plano
+        bloqueos=dependencias_plano(ref)
+    return render(request,'masiscam/tecnica_referencia.html',dict(referencia=ref,bloqueos_baja=bloqueos,forms=forms,rol_tecnico=_role(request),clave=uuid.uuid4(),
         editable_partes=editable,filas_partes=filas,historial=historial,revisiones=ReferenciaTecnica.objects.filter(empresa=request.empresa_activa,codigo=ref.codigo).order_by('-revision')),status=400 if request.method=='POST' else 200)
 
 

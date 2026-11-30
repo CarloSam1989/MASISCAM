@@ -218,18 +218,19 @@ def _parte(s,fotografias,k,marcas,definitivo,inicio,total,anexos):
     if not anexo_paginas: filas.append([Paragraph('—',base),Paragraph('Anexos visuales: sin fotografías de la intervención actual registradas',base),Paragraph('—',base)])
     else: filas.append([Paragraph('—',base),Paragraph(f'Anexos visuales: {anexo_paginas} fotografía(s) numeradas (Anexo visual 1 a {anexo_paginas})',base),Paragraph(str(marcas.get('_anexos','—')) if definitivo else '—',base)])
     h += [subtitulo('Contenido'),Spacer(1,2),tabla(filas,[W*.09,W*.77,W*.14],cabecera=True),Spacer(1,10),
-        aviso('Contenido congelado para revisión técnica independiente. La emisión del PDF no confirma el cierre administrativo. '+str(s.get('aviso',''))),Spacer(1,12)]
+        Spacer(1,6)]
 
     # ---------------------------------------------------------------- 1. identificación
     pares=[(ETIQUETAS[k_],rec.get(k_)) for k_ in ('cliente','ruc','equipo','tipo_producto','marca','modelo','serie','ratio','potencia','rpm','service_factor','rotacion',
-        'tipo_aceite','fabricante','ubicacion','sector')]
+        'tipo_aceite','ubicacion','sector')]
     h += seccion('1 · IDENTIFICACIÓN DEL CLIENTE Y DEL EQUIPO','ident')+[kv4(pares),Spacer(1,4)]
     pendientes=rec.get('datos_tecnicos_pendientes') or []
-    if pendientes: h += [aviso('Datos técnicos no registrados en el equipo (no se completaron): '+', '.join(ETIQUETAS.get(p,p.replace('_',' ').capitalize()) for p in pendientes),PEND_BG,AMBAR),Spacer(1,4)]
+    pendientes=[p for p in pendientes if p!='fabricante']
+    if pendientes: h += [Paragraph(esc('Datos no registrados en el equipo: '+', '.join(ETIQUETAS.get(p,p.replace('_',' ').capitalize()) for p in pendientes)+'.'),nota),Spacer(1,4)]
     h += [subtitulo('Recepción del equipo'),Spacer(1,2),kv([('Fecha de ingreso',_fecha(rec.get('fecha'))),('Responsable del ingreso',rec.get('responsable')),
         ('Condición de ingreso',rec.get('condicion')),('Observaciones',rec.get('observaciones')),('Guía de remisión',rec.get('guia'))]),Spacer(1,4)]
     conf=s.get('confirmacion',{})
-    if conf.get('estado'): h += [aviso(conf['estado'],PEND_BG,AMBAR)]
+    if conf.get('estado'): h += [Paragraph(esc(conf['estado']),nota)]
     else:
         h += [subtitulo('Confirmación de la recepción'),Spacer(1,2),kv([('Placa',conf.get('placa')),('Motivo sin placa',conf.get('motivo_sin_placa') or 'No aplica'),
             ('Motivo sin guía',conf.get('motivo_sin_guia') or 'No aplica'),('Confirmado por',conf.get('responsable')),('Fecha de confirmación',_fecha(conf.get('fecha')))])]
@@ -249,11 +250,11 @@ def _parte(s,fotografias,k,marcas,definitivo,inicio,total,anexos):
         return f"{fuente.get('referencia','Referencia')} · revisión {fuente.get('revision','pendiente')} · posición {fuente.get('posicion','pendiente')} · mapa v{fuente.get('version','sin configurar')}"
     h.append(subtitulo('Planos y piezas del diagnóstico'));h.append(Spacer(1,2))
     if piezas:
-        h.append(tabla([cabecera_tabla(['Pieza / parte','Cantidad / unidad','Condición / acción','Referencia'])]+[[Paragraph(esc(f"{r['descripcion']} / {r['numero_parte']}"),base),
-            Paragraph(esc(f"{r['cantidad']} {r['unidad'] or 'Unidad pendiente justificada'}"),base),Paragraph(esc(f"{r['condicion']} / {r['accion']}"),base),Paragraph(esc(referencia(r)),nota)] for r in piezas],
+        h.append(tabla([cabecera_tabla(['Pieza / parte','Cantidad','Condición / acción','Referencia'])]+[[Paragraph(esc(f"{r['descripcion']} / {r['numero_parte']}"),base),
+            Paragraph(esc(f"{r['cantidad']}"),base),Paragraph(esc(f"{r['condicion']} / {r['accion']}"),base),Paragraph(esc(referencia(r)),nota)] for r in piezas],
             [W*.32,W*.16,W*.22,W*.30],cabecera=True))
     else: h.append(Paragraph('Diagnóstico aprobado sin repuestos requeridos.',base))
-    h += [Spacer(1,3),aviso('La lista de piezas del diagnóstico es informativa: no se registran recepciones de repuestos en esta intervención y no condicionó el mantenimiento.')]
+    h += [Spacer(1,3),Paragraph('Lista informativa del diagnóstico; no se registran recepciones de repuestos en esta intervención.',nota)]
     citados=[e['referencia'] for e in tec['evidencias'] if e.get('referencia')]
     if citados:
         h += [Spacer(1,4),tabla([cabecera_tabla(['Plano / manual citado','Revisión','Tipo','Versión del fabricante'])]+[[Paragraph(esc(f"{r['codigo']} · {r['titulo']}"),base),Paragraph(esc(r['revision']),base),
@@ -266,7 +267,9 @@ def _parte(s,fotografias,k,marcas,definitivo,inicio,total,anexos):
     h += seccion('3 · COTIZACIÓN Y AUTORIZACIÓN','cot')
     cot=s.get('cotizacion')
     if cot:
-        h.append(kv([(ETIQUETAS['referencia'],cot.get('referencia')),(ETIQUETAS['alcance'],cot.get('alcance')),(ETIQUETAS['version'],cot.get('version')),
+        h.append(kv([('N.º de cotización',cot.get('referencia')),('Fecha de cotización',_fecha(cot.get('fecha_cotizacion'))),
+            *([('Factura',f"{cot['factura'].get('numero') or '—'} · {_fecha(cot['factura'].get('fecha')) or 'sin fecha'}")] if (cot.get('factura') or {}).get('numero') or (cot.get('factura') or {}).get('fecha') else []),
+            (ETIQUETAS['alcance'],cot.get('alcance')),(ETIQUETAS['version'],cot.get('version')),
             (ETIQUETAS['decision'],cot.get('decision')),(ETIQUETAS['fecha_cliente'],_fecha(cot.get('fecha_cliente'))),('Registrada por',cot.get('responsable'))]))
         for sol in s.get('flujo_operativo') or []:
             h += [Spacer(1,3),Paragraph(esc(f"Solicitud v{sol['version']} · SHA-256 {sol['huella']}"),mono)]
@@ -287,10 +290,19 @@ def _parte(s,fotografias,k,marcas,definitivo,inicio,total,anexos):
     # ---------------------------------------------------------------- 5. calibración
     h += seccion('5 · HOJA DE CALIBRACIÓN (ELABORADA POR TALLER)' if es_hoja else '5 · CALIBRACIÓN Y REVISIÓN TÉCNICA','cal')
     if es_hoja:
-        h.append(kv([('Documento','Hoja de calibración elaborada y generada por TALLER; no requiere aprobación de ADMINISTRADOR'),('Ficha técnica',f"{cal['protocolo']} v{cal['protocolo_version']}"),
+        h.append(kv([('Documento','Hoja de calibración técnica elaborada por el taller'),('Ficha técnica',f"{cal['protocolo']} v{cal['protocolo_version']}"),
             ('Técnico responsable',cal.get('tecnico_nombre') or cal['tecnico']),('Fecha de la hoja',_fecha(cal.get('fecha'))),('Revisión',f"{cal['revision']}"+(f" · motivo: {cal['motivo_revision']}" if cal.get('motivo_revision') else '')),
-            ('Unidades',', '.join(f'{g}: {u}' for g,u in (cal.get('unidades') or {}).items()) or None),('Verificación',cal['verificacion']['texto'])]))
-        for advertencia in cal.get('advertencias',[]): h += [Spacer(1,3),aviso(advertencia,PEND_BG,AMBAR)]
+            ('Verificación',cal['verificacion']['texto'])]))
+        for advertencia in cal.get('advertencias',[]): h += [Spacer(1,3),aviso(advertencia)]
+        unidad_l=(cal.get('unidades') or {}).get('longitud') or ''
+        if cal.get('shims'):
+            h += [Spacer(1,4),tabla([cabecera_tabla(['Shim (identificación o posición)','Espesor'])]+[[Paragraph(esc(x['posicion']),base),Paragraph(esc(f"{x['espesor']} {unidad_l}".strip()),base)] for x in cal['shims']]
+                +[[Paragraph('<b>Total de shims</b>',base),Paragraph(esc(f"{cal['total_shims']} {unidad_l}".strip()) if cal.get('total_shims') else 'Pendiente',base)]],[W*.6,W*.4],cabecera=True)]
+        valores={r['codigo']:r.get('valor') for r in cal['parametros']}
+        def cifra(v): return f"{v} {unidad_l}".strip() if v is not None else 'Pendiente'
+        h += [Spacer(1,4),tabla([cabecera_tabla(['Total de calibración (Backlash + Tolerancia)','Mínimo de las mediciones','Máximo de las mediciones'])]+
+            [[Paragraph(esc(cifra(valores.get('CAL-TOTAL'))),base),Paragraph(esc(cifra(valores.get('MINIMO'))),base),Paragraph(esc(cifra(valores.get('MAXIMO'))),base)]],[W*.4,W*.3,W*.3],cabecera=True),
+            Paragraph('Cálculos aritméticos de los valores registrados; no constituyen una evaluación de conformidad.',nota)]
     else:
         dec=cal.get('decision') or {}
         h.append(kv([('Protocolo',f"{cal['protocolo']} v{cal['protocolo_version']}"),('Huella del protocolo',cal['protocolo_huella']),('Técnico',cal['tecnico']),('Fecha',_fecha(cal.get('fecha'))),
@@ -300,7 +312,7 @@ def _parte(s,fotografias,k,marcas,definitivo,inicio,total,anexos):
         h += [Spacer(1,4),aviso(f"La hoja original ({incorporada['titulo']}, documento {incorporada['documento']}) se incorpora sin cambios como tercer documento, a continuación de la trazabilidad "
             f"(páginas {marcas.get('_cal','—') if definitivo else '—'} a {(marcas.get('_cal',0)+k-1) if definitivo and marcas.get('_cal') else '—'}). SHA-256 {incorporada['hash']}. Sus anexos conservan su numeración propia.")]
     if es_hoja and not incorporada:   # sin el PDF de la hoja, sus valores no se pierden
-        h += [Spacer(1,4),tabla([cabecera_tabla(['N.º','Valor / unidad','Verificación'])]+[[Paragraph(str(n),base),Paragraph(esc(f"{r['valor']} {r.get('unidad') or ''}".strip()) if r['valor'] is not None else 'Pendiente',base),
+        h += [Spacer(1,4),tabla([cabecera_tabla(['N.º','Valor','Verificación'])]+[[Paragraph(str(n),base),Paragraph(esc(f"{r['valor']} {r.get('unidad') or ''}".strip()) if r['valor'] is not None else 'Pendiente',base),
             Paragraph(esc(r['evaluacion']),base)] for n,r in enumerate(cal['mediciones'],1)],[W*.12,W*.33,W*.55],cabecera=True)]
     if not es_hoja:   # calibraciones con protocolo aprobado (flujo anterior): puntos con su código, criterios y parámetros
         def medida(r): return Paragraph(esc('Pendiente' if r['valor'] is None else f"{r['valor']} {r.get('unidad') or ''}".strip()),base)
@@ -332,7 +344,7 @@ def _parte(s,fotografias,k,marcas,definitivo,inicio,total,anexos):
     flujo_h=[(sol,c_,e_) for sol in (s.get('flujo_operativo') or []) for c_,e_ in ((sol['adquisiciones'],sol['envios']),) if c_ or e_]
     if historicos or hist_ev or rep or usos or flujo_h:
         h += [subtitulo('Documentos y registros históricos (anteriores al flujo simplificado)'),Spacer(1,2),
-            aviso('Se conservan por trazabilidad. No son operaciones de esta intervención: no se presentan como recepciones, compras o usos actuales.',PEND_BG,AMBAR),Spacer(1,3)]
+            Paragraph('Se conservan por trazabilidad; no son operaciones de esta intervención.',nota),Spacer(1,3)]
         if historicos: h += [tabla_docs(historicos),Spacer(1,3)]
         if hist_ev: h += [tabla([cabecera_tabla(['Evidencia histórica','SHA-256'])]+[[Paragraph(esc(e['leyenda'] or 'Sin descripción'),base),Paragraph(esc(e['hash']),mono)] for e in hist_ev],[W*.4,W*.6],cabecera=True),Spacer(1,3)]
         if rep: h += [tabla([cabecera_tabla(['Recepción de repuestos (histórica)','Cantidad / unidad','Procedencia / guía','Fecha'])]+[[Paragraph(esc(f"{r['descripcion']} / {r['numero_parte']}"),base),

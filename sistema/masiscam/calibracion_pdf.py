@@ -267,9 +267,23 @@ def construir_hoja(s,fotografias=()):
             fila_dg('Potencia (HP)',eq.get('potencia_hp'),'RPM',eq.get('rpm')),fila_dg('Rotación',eq.get('rotacion'),'Factor de servicio',eq.get('service_factor'))],
             [W*.16,W*.34,W*.16,W*.34],[('BACKGROUND',(0,0),(0,-1),SUAVE),('BACKGROUND',(2,0),(2,-1),SUAVE)],padding=2),Spacer(1,5)]
     # 4. Datos de shims
+    unidad_l=(s.get('unidades') or {}).get('longitud') or ''
+    shims=s.get('shims')
+    if shims is None:   # hoja anterior con tres posiciones fijas
+        shims=[dict(posicion=n,espesor=pv[k]['valor']) for k,n in (('SHIM-VS','Vertical superior'),('SHIM-VI','Vertical inferior'),('SHIM-H','Horizontal')) if pv.get(k) and pv[k].get('valor') is not None]
+        from decimal import Decimal
+        s=dict(s,total_shims=format(sum((Decimal(str(x['espesor'])) for x in shims),Decimal(0)),'f') if shims else None)
+    celdas=[[Paragraph(esc(x['posicion']),centro),dato(f"{x['espesor']} {unidad_l}".strip(),grande)] for x in shims]
+    while celdas and len(celdas)%4: celdas.append(['',''])
+    filas_sh=[]
+    for i in range(0,len(celdas),4):
+        grupo=celdas[i:i+4]
+        filas_sh += [[c[0] for c in grupo],[c[1] for c in grupo]]
+    total_sh=dato(f"{s['total_shims']} {unidad_l}".strip(),grande) if s.get('total_shims') else dato(None,grande,'Pendiente')
+    if not filas_sh: filas_sh=[[Paragraph('Shims',centro),'','',''],[dato(None,grande,'Pendiente'),'','','']]
+    estilo_sh=[('BACKGROUND',(0,i),(-1,i),SUAVE) for i in range(0,len(filas_sh),2)]
     historia += [seccion('DATOS DE SHIMS'),
-        tabla([[Paragraph(t,centro) for t in ('Vertical superior','Vertical inferior','Horizontal')],[valor('SHIM-VS'),valor('SHIM-VI'),valor('SHIM-H')]],
-            [W/3]*3,[('BACKGROUND',(0,0),(-1,0),SUAVE)],padding=3),Spacer(1,5)]
+        tabla(filas_sh+[[Paragraph('Total de shims',etq),total_sh,'','']],[W/4]*4,estilo_sh+[('SPAN',(1,len(filas_sh)),(3,len(filas_sh)))],padding=3),Spacer(1,5)]
     # 5. Datos de calibración y las 16 mediciones
     unidades=s.get('unidades') or {}
     texto_unidades=dato(f"Longitud: {unidades.get('longitud') or 'sin unidad'}\nPresión: {unidades.get('presion') or 'sin unidad'}" if unidades else None,
@@ -287,13 +301,14 @@ def construir_hoja(s,fotografias=()):
     while len(medidas)%4: medidas.append(('',False))
     cuadricula=[medidas[i:i+4] for i in range(0,len(medidas),4)]
     historia += [seccion('DATOS DE CALIBRACIÓN'),
-        tabla([[Paragraph(t,centro) for t in ('Backlash','Tolerancia','Calibración total','Mínimo','Máximo')],
+        tabla([[Paragraph(t,centro) for t in ('Backlash','Tolerancia','Total de calibración<br/>(Backlash + Tolerancia)','Mínimo de las mediciones','Máximo de las mediciones')],
             [valor('BACKLASH'),valor('TOLERANCIA'),valor('CAL-TOTAL'),valor('MINIMO'),valor('MAXIMO')],
             [Paragraph('Presión eje vertical',centro),'',Paragraph('Presión eje horizontal',centro),'',Paragraph('Unidades usadas',centro)],
             [valor('PRES-V'),'',valor('PRES-H'),'',texto_unidades]],
             [W/5]*5,[('BACKGROUND',(0,0),(-1,0),SUAVE),('BACKGROUND',(0,2),(-1,2),SUAVE),('SPAN',(0,2),(1,2)),('SPAN',(2,2),(3,2)),('SPAN',(0,3),(1,3)),('SPAN',(2,3),(3,3))],padding=3),
         tabla([[Paragraph('Mediciones (1 a 16)',etq),'','','']]+cuadricula,[W/4]*4,
             [('SPAN',(0,0),(-1,0)),('BACKGROUND',(0,0),(-1,0),SUAVE),('ALIGN',(0,1),(-1,-1),'CENTER')],padding=2)]
+    historia += [Spacer(1,3),Paragraph('Total de calibración, mínimo, máximo y total de shims son cálculos aritméticos de los valores registrados; no constituyen una evaluación de conformidad técnica.',nota)]
     if configuradas:
         historia += [Spacer(1,3),aviso(f"{verif.get('texto','')} Límites configurados v{verif.get('version','')} · huella {verif.get('huella','')[:16]}")]
     elif aprobadas:

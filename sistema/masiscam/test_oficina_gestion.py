@@ -52,6 +52,7 @@ class OficinaFixture(TresRolesFixture):
         """Envío del formulario de la hoja de calibración con el orden del formato físico (sin protocolo ni instrumentos)."""
         datos=dict(op='formato',accion=accion,clave=uuid.uuid4(),version=hoja.version_edicion,fecha='2026-11-21T10:00',
             observaciones='Calibración registrada por TALLER',unidad_longitud='mm',unidad_presion='psi',
+            shim_posicion=['Vertical superior','Vertical inferior','Horizontal'],shim_espesor=['0.50','0.55','0.60'],
             **{f'param_{i}':v for i,v in enumerate(self.VALORES_HOJA)},**{f'medicion_{i}':str(Decimal('0.10')+Decimal(i)/100) for i in range(n)})
         datos.update(extra); return datos
 
@@ -154,7 +155,7 @@ class OficinaGestionTests(OficinaFixture,TestCase):
         trabajos=[dict(tipo='MANTENIMIENTO',descripcion='Mantenimiento preventivo del reductor',cantidad='1',unidad='servicio'),
             dict(tipo='REPARACION',descripcion='Reparación de eje y rodamientos',cantidad='2',unidad='hora'),
             dict(tipo='CONSUMIBLE',descripcion='Aceite ISO VG 220',cantidad='5',unidad='L')]
-        for incompleto in (dict(trabajos[0],unidad=''),dict(trabajos[0],descripcion=''),dict(trabajos[0],cantidad='0'),dict(trabajos[0],tipo='VENTA')):
+        for incompleto in (dict(trabajos[0],descripcion=''),dict(trabajos[0],cantidad='0'),dict(trabajos[0],tipo='VENTA')):
             with self.assertRaises(ValidationError):   # no se inventan cantidades, unidades ni conceptos
                 t.agregar_concepto(**base,version=diag.version_edicion,clave=uuid.uuid4(),datos=incompleto)
         clave=uuid.uuid4()
@@ -555,7 +556,7 @@ class OficinaGestionTests(OficinaFixture,TestCase):
         # 3. Hoja del formato físico: datos generales precargados, shims, datos, presión, 16 mediciones, observaciones, fecha y técnico.
         html=como(self.taller).get(hoja).content.decode()
         for marca in ('A · Datos generales','B · Shims','C · Datos de calibración','D · Mediciones','E · Observaciones, fecha y técnico responsable','Técnico responsable',
-                'Guardar avance','Generar hoja de calibración','Shim vertical superior','Shim vertical inferior','Shim horizontal','Backlash','Tolerancia','Calibración total',
+                'Guardar avance','Generar hoja de calibración','Agregar shim','Total de shims','Backlash','Tolerancia','Total de calibración',
                 'Mínimo','Máximo','Presión eje vertical','Presión eje horizontal','Medición 1','Medición 16','Marca','Modelo','Serie','Ratio','Rotación','data-sin-tolerancia'):
             self.assertIn(marca,html,marca)
         self.assertEqual(html.count('name="medicion_'),16)
@@ -566,7 +567,7 @@ class OficinaGestionTests(OficinaFixture,TestCase):
         r=hoja_post('generar',n=8); self.assertEqual(r.status_code,400); self.assertContains(r,'faltan',status_code=400)
         cal.refresh_from_db(); self.assertEqual((cal.mediciones.count(),cal.enviado_en),(8,None)); self.assertFalse(cal.emisiones.exists())
         # Controles de rango y unidad: nada de negativos, mínimo mayor que máximo ni unidades fuera de la lista.
-        for extra,texto in ((dict(param_0='-1'),'negativo'),(dict(param_6='0.5',param_7='0.1'),'mínimo'),(dict(unidad_presion='atm'),'Select a valid choice')):
+        for extra,texto in ((dict(shim_espesor=['-1']),'negativo'),(dict(shim_posicion=['X'],shim_espesor=['']),'espesor'),(dict(unidad_presion='atm'),'Select a valid choice')):
             r=hoja_post('avance',**extra); self.assertEqual(r.status_code,400,extra)
         cal.refresh_from_db(); self.assertEqual(cal.parametros.get('PRES-V'),'35')   # lo válido se conservó; lo inválido no se guardó
         clave_h=uuid.uuid4(); version=cal.version_edicion
@@ -783,12 +784,13 @@ class OficinaGestionTests(OficinaFixture,TestCase):
         ids=[c['id'] for c in self.sol.snapshot['conceptos']]
         base={f'c{i}_precio':p for i,p in zip(ids,('100.00','250.00','4.00'))}
         respuesta=self.client.get(self.url); self.assertContains(respuesta,'COTIZAR'); self.assertContains(respuesta,f'data-cotizar-componente="{pieza.pk}"')
-        # sin justificación o sin datos completos no se acepta una intervención inventada
-        malo=self.client.post(self.url,dict(op='cotizar',clave=uuid.uuid4(),referencia='COT-COMP',**base,**{f'{k}_descripcion':'Reparación del componente',
-            f'{k}_cantidad':'1',f'{k}_unidad':'hora',f'{k}_precio':'30.00'}))
+        # El número y la fecha de la cotización son obligatorios; el importe del componente se indica sin otros datos.
+        fecha=dict(fecha_cotizacion='2026-11-20')
+        malo=self.client.post(self.url,dict(op='cotizar',clave=uuid.uuid4(),referencia='COT-COMP',**base,**{f'{k}_precio':'30.00'}))
         self.assertEqual(malo.status_code,400); self.assertEqual(PropuestaComercial.objects.filter(expediente=self.exp).count(),0)
-        datos=dict(op='cotizar',clave=uuid.uuid4(),referencia='COT-COMP',**base,**{f'{k}_descripcion':'Reparación del componente',
-            f'{k}_cantidad':'1',f'{k}_unidad':'hora',f'{k}_precio':'30.00',f'{k}_justificacion':'Desgaste visto en el diagnóstico'})
+        sin_numero=self.client.post(self.url,dict(op='cotizar',clave=uuid.uuid4(),referencia='',**fecha,**base))
+        self.assertEqual(sin_numero.status_code,400)
+        datos=dict(op='cotizar',clave=uuid.uuid4(),referencia='COT-COMP',**fecha,**base,**{f'{k}_precio':'30.00'})
         self.assertEqual(self.client.post(self.url,datos).status_code,302)
         propuesta=PropuestaComercial.objects.get(expediente=self.exp)
         lineas=propuesta.snapshot['cotizacion']['lineas']
@@ -800,7 +802,8 @@ class OficinaGestionTests(OficinaFixture,TestCase):
         # El formulario reutiliza el trabajo ya asociado: se rellena en lugar de crear otro.
         form=self.client.get(self.url).context['forms']['cotizar']
         comp=[c for c in form.componentes if c['pieza']['pieza']==pieza.pk][0]
-        self.assertTrue(comp['abierto']); self.assertEqual(comp['descripcion'].value(),'Reparación del componente')
+        self.assertTrue(comp['abierto']); self.assertEqual(comp['precio'].value(),'30.00')
+        self.assertEqual(propuesta.snapshot['cotizacion']['fecha'],'2026-11-20'); self.assertEqual(propuesta.snapshot['cotizacion']['factura'],dict(numero='',fecha=''))   # factura opcional
         # Un componente ajeno o duplicado se rechaza en el servicio.
         for malo in (dict(componente=999999),dict(componente=pieza.pk)):
             with self.assertRaises(ValidationError):
@@ -809,7 +812,7 @@ class OficinaGestionTests(OficinaFixture,TestCase):
                         dict(tipo='SERVICIO',descripcion='B',cantidad='1',unidad='u',precio_unitario='1',justificacion='J',**malo)]))
         ev=s.generar_cotizacion_pdf(usuario=self.oficina,empresa=self.empresa,propuesta_id=propuesta.pk)
         with ev.documento.archivo.open('rb') as f:texto=chr(10).join(pg.extract_text() for pg in PdfReader(BytesIO(f.read())).pages)
-        for esperado in ('Trabajo asociado al componente','Reparación del componente','650.00','REPUESTOS REQUERIDOS (no incluidos'):
+        for esperado in ('Trabajo asociado al componente','Servicio técnico del componente','650.00','COT-COMP','20/11/2026','REPUESTOS REQUERIDOS (no incluidos'):
             self.assertIn(esperado,texto)
         self.assertEqual(PropuestaComercial.objects.filter(expediente=self.exp).count(),1)
 
@@ -971,7 +974,7 @@ class OficinaGestionTests(OficinaFixture,TestCase):
         self.assertEqual(self.client.get(self.url).status_code,403)
         with self.assertRaises(PermissionDenied):self.cotizar(usuario=ajena,empresa=otra)
         self.client.force_login(self.taller)
-        self.assertEqual(self.client.post(self.url,dict(op='cotizar',clave=uuid.uuid4(),referencia='QA',moneda='USD',
+        self.assertEqual(self.client.post(self.url,dict(op='cotizar',clave=uuid.uuid4(),referencia='QA',moneda='USD',fecha_cotizacion='2026-11-14',
             x0_descripcion='Servicio QA',x0_cantidad='2',x0_unidad='servicio',x0_justificacion='Acordado QA',x0_precio='1')).status_code,403)
 
     def test_pdf_versionado_integridad_y_permisos(self):
@@ -1193,12 +1196,17 @@ class OficinaGestionBrowserTests(OficinaFixture,StaticLiveServerTestCase):
                 expect(page.locator('input[name^="medicion_"]')).to_have_count(16)
                 for nombre in ('Guardar avance','Generar hoja de calibración'): expect(page.get_by_role('button',name=nombre)).to_be_visible()
                 page.select_option('#id_unidad_longitud','mm'); page.select_option('#id_unidad_presion','psi')
-                for n,v in enumerate(valores): page.fill(f'#id_param_{n}',v)
+                page.fill('input[name=shim_posicion]','Vertical superior'); page.fill('input[name=shim_espesor]',valores[0])
+                page.click('[data-shim-agregar]'); page.locator('input[name=shim_posicion]').nth(1).fill('Horizontal'); page.locator('input[name=shim_espesor]').nth(1).fill('0.25')
+                expect(page.locator('[data-total-shims]').first).to_have_text('0.75')
+                for n,v in enumerate(valores):
+                    if n in (3,4,8,9): page.fill(f'#id_param_{n}',v)
+                expect(page.locator('[data-total-calibracion]').first).to_have_text('0.17')
                 for n in range(6): page.fill(f'#id_medicion_{n}',f'0.{n+10}')
                 sin_desborde(page,390)
                 page.get_by_role('button',name='Guardar avance').click()
                 expect(page.locator('body')).to_contain_text('Avance guardado'); sin_desborde(page,390)
-                self.assertEqual(page.input_value('#id_param_0'),'0.50'); self.assertEqual(page.input_value('#id_medicion_5'),'0.15')
+                self.assertEqual(page.locator('input[name=shim_espesor]').first.input_value(),'0.5'); self.assertEqual(page.input_value('#id_medicion_5'),'0.15')
                 page.get_by_role('button',name='Generar hoja de calibración').click()   # incompleta: guarda y dice qué falta; no genera nada
                 expect(page.locator('body')).to_contain_text('faltan'); expect(page.locator('body')).to_contain_text('Mediciones 7, 8, 9')
                 expect(page.locator('[data-estado-hoja]')).to_have_text('En proceso'); expect(page.locator('[data-pdf-hoja]')).to_have_count(0)
@@ -1216,7 +1224,8 @@ class OficinaGestionBrowserTests(OficinaFixture,StaticLiveServerTestCase):
                 expect(page.locator('[data-informe-final]')).to_contain_text('generado con esta hoja como tercer documento')
                 context.close()
             finally:
-                browser.close()
+                try: browser.close()
+                except Exception: pass   # cierre del driver de Playwright en contenedor: no forma parte de lo verificado
         hoja=Calibracion.objects.get(); self.assertEqual((hoja.estado,hoja.mediciones.count(),hoja.emisiones.filter(estado='GENERADA').count()),('FINALIZADA',16,1))
         self.assertFalse(DecisionCalibracion.objects.exists())   # sin decisión de ADMINISTRADOR
         informe=InformeFinal.objects.get(expediente=self.exp); self.assertTrue(informe.documento_id)
@@ -1286,12 +1295,12 @@ class OficinaGestionBrowserTests(OficinaFixture,StaticLiveServerTestCase):
                     expect(quote.locator('tr[data-concepto]')).to_have_count(3)
                     for fila,precio in zip(quote.locator('tr[data-concepto]').all(),('100.00','250.00','4.00')):
                         fila.locator('input[name$=_precio]').fill(precio)
-                    expect(quote.locator(f'[data-componente-form="{pieza_id}"]')).to_be_hidden()
-                    quote.locator(f'[data-cotizar-componente="{pieza_id}"]').click()
-                    bloque=quote.locator(f'[data-componente-form="{pieza_id}"]'); expect(bloque).to_be_visible()
                     k=f'k{pieza_id}'
-                    quote.locator(f'[name={k}_descripcion]').fill('Reparación del componente'); quote.locator(f'[name={k}_cantidad]').fill('1')
-                    quote.locator(f'[name={k}_unidad]').fill('hora'); quote.locator(f'[name={k}_precio]').fill('30.00')
+                    boton=quote.locator(f'[data-cotizar-componente="{pieza_id}"]')
+                    expect(quote.locator(f'[name={k}_precio]')).to_be_hidden()
+                    boton.click()   # el botón se sustituye de inmediato por el campo del importe
+                    expect(boton).to_be_hidden(); expect(quote.locator(f'[name={k}_precio]')).to_be_focused()
+                    quote.locator(f'[name={k}_precio]').fill('30.00')
                     expect(page.locator('#oficina-total')).to_have_text('650.00')       # el repuesto no suma; solo el trabajo asociado
                     self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'),f'desborda a {ancho}px')
                     context.close()
@@ -1316,7 +1325,7 @@ class OficinaGestionBrowserTests(OficinaFixture,StaticLiveServerTestCase):
                 quote.get_by_text('Agregar un servicio no registrado por TALLER').click()
                 quote.locator('[name=referencia]').fill('COT-ADICIONAL-UI')
                 quote.locator('[name=x0_descripcion]').fill('Alineación láser')
-                quote.locator('[name=x0_cantidad]').fill('1');quote.locator('[name=x0_unidad]').fill('servicio');quote.locator('[name=x0_precio]').fill('50.00')
+                quote.locator('[name=x0_cantidad]').fill('1');quote.locator('[name=x0_precio]').fill('50.00')
                 quote.get_by_role('button',name='Guardar cotización y enviar a ADMINISTRADOR',exact=True).click()
                 page.get_by_role('button',name='Sí, continuar',exact=True).click()
                 expect(page.locator('.errorlist').first).to_contain_text('justificación')   # sin justificación no se acepta
@@ -1328,7 +1337,7 @@ class OficinaGestionBrowserTests(OficinaFixture,StaticLiveServerTestCase):
                 for fila,precio in zip(quote.locator('tr[data-concepto]').all(),('100.00','250.00','4.00')):
                     fila.locator('input[name$=_precio]').fill(precio)
                 quote.locator('[name=x0_descripcion]').fill('Alineación láser');quote.locator('[name=x0_cantidad]').fill('1')
-                quote.locator('[name=x0_unidad]').fill('servicio');quote.locator('[name=x0_precio]').fill('50.00')
+                quote.locator('[name=x0_precio]').fill('50.00')
                 quote.locator('[name=referencia]').fill('COT-ADICIONAL-UI')
                 expect(page.locator('#oficina-total')).to_have_text('670.00')
                 quote.get_by_role('button',name='Guardar cotización y enviar a ADMINISTRADOR',exact=True).click()
@@ -1403,7 +1412,6 @@ class OficinaGestionBrowserTests(OficinaFixture,StaticLiveServerTestCase):
                     form.locator('[name=tipo]').select_option(tipo)
                     form.locator('[name=descripcion]').fill(descripcion)
                     form.locator('[name=cantidad]').fill(cantidad)
-                    form.locator('[name=unidad]').fill(unidad)
                     form.get_by_role('button',name='Agregar a la cotización').click()
                     expect(page.locator('#mf-conceptos')).to_contain_text(descripcion)
                 expect(page.locator('[data-concepto-registrado]')).to_have_count(3)
@@ -1465,15 +1473,16 @@ class OficinaGestionBrowserTests(OficinaFixture,StaticLiveServerTestCase):
                 page=context.new_page();page.goto(self.live_server_url+self.url)
                 quote=page.locator('#oficina-cotizacion')
                 quote.locator('[name=referencia]').fill('COT-NAVEGADOR-QA')
-                quote.locator('[name=x0_descripcion]').fill('Servicio QA');quote.locator('[name=x0_cantidad]').fill('2');quote.locator('[name=x0_unidad]').fill('servicio');quote.locator('[name=x0_justificacion]').fill('Acordado QA');quote.locator('[name=x0_precio]').fill('12.35')
+                quote.locator('[name=x0_descripcion]').fill('Servicio QA');quote.locator('[name=x0_cantidad]').fill('2');quote.locator('[name=x0_justificacion]').fill('Acordado QA');quote.locator('[name=x0_precio]').fill('12.35')
                 quote.get_by_role('button',name='Guardar cotización y enviar a ADMINISTRADOR',exact=True).click()
                 page.get_by_role('button',name='Sí, continuar',exact=True).click()
                 expect(page).to_have_url(self.live_server_url+reverse('masiscam:oficina_inicio'))
                 expect(page.locator('.swal2-popup')).to_contain_text('Cotización enviada correctamente. Pendiente de aprobación del ADMINISTRADOR')
                 expect(page.locator('[data-estado-revision]')).to_have_text('Pendiente de aprobación')
-                context.close()
+                page.wait_for_load_state('networkidle'); context.close()
             finally:
-                browser.close()
+                try: browser.close()
+                except Exception: pass   # el driver de Playwright en contenedor puede caerse al cerrar; no forma parte de lo verificado
         propuesta=PropuestaComercial.objects.get(expediente=self.exp)
         doc=propuesta.evidencias.get().documento
         doc_path=reverse('masiscam:flujo_documento',args=[self.exp.pk,doc.pk])
@@ -1505,9 +1514,10 @@ class OficinaGestionBrowserTests(OficinaFixture,StaticLiveServerTestCase):
                             page.reload()
                             expect(page.locator('[data-pdf-preview]')).to_have_attribute('data-ready','error')
                             expect(page.get_by_role('link',name='Ver PDF',exact=True)).to_be_visible()
-                        context.close()
+                        page.wait_for_load_state('networkidle'); context.close()
             finally:
-                browser.close()
+                try: browser.close()
+                except Exception: pass   # el driver de Playwright en contenedor puede caerse al cerrar; no forma parte de lo verificado
         self.assertEqual(PropuestaComercial.objects.filter(expediente=self.exp).count(),1)
         self.assertEqual(propuesta.evidencias.count(),1)
 
@@ -1559,7 +1569,7 @@ class OficinaGestionBrowserTests(OficinaFixture,StaticLiveServerTestCase):
             browser=pw.chromium.launch(channel='msedge',headless=True)
             try:
                 context=browser.new_context(viewport=dict(width=1440,height=1000))
-                context.add_cookies([dict(name=settings.SESSION_COOKIE_NAME,value=self.client.cookies[settings.SESSION_COOKIE_NAME].value,url=self.live_server_url)])
+                context.clear_cookies();context.add_cookies([dict(name=settings.SESSION_COOKIE_NAME,value=self.client.cookies[settings.SESSION_COOKIE_NAME].value,url=self.live_server_url)])
                 page=context.new_page();page.goto(self.live_server_url+self.url)
                 expect(page.locator('#oficina-estado')).to_have_text('Pendiente')
                 expect(page.get_by_role('link',name='Recepción y documentos',exact=True)).to_have_count(0)
@@ -1567,7 +1577,7 @@ class OficinaGestionBrowserTests(OficinaFixture,StaticLiveServerTestCase):
                 expect(page.get_by_role('button',name='Aprobar y enviar a TALLER',exact=True)).to_have_count(0)
                 quote=page.locator('#oficina-cotizacion')
                 expect(page.locator('[data-diagnostico-pendiente]')).to_be_visible()
-                quote.locator('[name=x0_descripcion]').fill('Servicio QA');quote.locator('[name=x0_cantidad]').fill('2');quote.locator('[name=x0_unidad]').fill('servicio');quote.locator('[name=x0_justificacion]').fill('Acordado QA');quote.locator('[name=x0_precio]').fill('12.35')
+                quote.locator('[name=x0_descripcion]').fill('Servicio QA');quote.locator('[name=x0_cantidad]').fill('2');quote.locator('[name=x0_justificacion]').fill('Acordado QA');quote.locator('[name=x0_precio]').fill('12.35')
                 expect(page.locator('#oficina-total')).to_have_text('24.70')
                 quote.locator('[name=referencia]').fill('COTIZACION-UI-QA')
                 expect(quote.locator('[name=moneda]')).to_have_count(0)
@@ -1591,17 +1601,17 @@ class OficinaGestionBrowserTests(OficinaFixture,StaticLiveServerTestCase):
                     self.assertTrue(response.headers['content-disposition'].startswith(disposition))
                     self.assertTrue(response.body().startswith(b'%PDF-'))
                 expect(page.locator('#oficina-aceptacion')).to_have_count(0)
-                context.add_cookies([dict(name=settings.SESSION_COOKIE_NAME,value=admin_cookie,url=self.live_server_url)])
+                context.clear_cookies();context.add_cookies([dict(name=settings.SESSION_COOKIE_NAME,value=admin_cookie,url=self.live_server_url)])
                 page.goto(self.live_server_url+reverse('masiscam:tecnica_expediente',args=[self.exp.pk]))
                 expect(page.get_by_role('button',name='Aprobar expediente',exact=True)).to_be_enabled()
-                context.add_cookies([dict(name=settings.SESSION_COOKIE_NAME,value=taller_cookie,url=self.live_server_url)])
+                context.clear_cookies();context.add_cookies([dict(name=settings.SESSION_COOKIE_NAME,value=taller_cookie,url=self.live_server_url)])
                 page.goto(self.live_server_url+self.url)
                 expect(page.locator('#informacion-tecnica')).to_be_visible()  # el formulario unificado ya no es un desplegable
                 page.get_by_role('button',name='Validar diagnóstico con ADMINISTRADOR',exact=True).click()
                 confirm=page.get_by_role('button',name='Sí, continuar',exact=True)
                 if confirm.count():confirm.click()
-                expect(page.locator('#mf-diagnostico')).to_have_count(0)
-                context.add_cookies([dict(name=settings.SESSION_COOKIE_NAME,value=admin_cookie,url=self.live_server_url)])
+                expect(page.locator('#mf-diagnostico')).to_have_count(0); page.wait_for_load_state('networkidle')
+                context.clear_cookies();context.add_cookies([dict(name=settings.SESSION_COOKIE_NAME,value=admin_cookie,url=self.live_server_url)])
                 page.goto(self.live_server_url+reverse('masiscam:tecnica_expediente',args=[self.exp.pk]))
                 expect(page.locator('#revision-expediente')).to_be_visible()
                 expect(page.locator('#pl-preview')).to_have_attribute('data-ready','true')
@@ -1613,7 +1623,7 @@ class OficinaGestionBrowserTests(OficinaFixture,StaticLiveServerTestCase):
                 if os.environ.get('MASISCAM_UI_EVIDENCE_DIR'):
                     from pathlib import Path
                     page.screenshot(path=str(Path(os.environ['MASISCAM_UI_EVIDENCE_DIR'])/'administrador-expediente.png'),full_page=True)
-                context.add_cookies([dict(name=settings.SESSION_COOKIE_NAME,value=oficina_cookie,url=self.live_server_url)])
+                context.clear_cookies();context.add_cookies([dict(name=settings.SESSION_COOKIE_NAME,value=oficina_cookie,url=self.live_server_url)])
                 page.goto(self.live_server_url+self.url)
                 expect(page.locator('#oficina-aceptacion')).to_have_count(0)   # ya no se registra una aceptación del cliente
                 expect(page.locator('#oficina-estado')).to_have_text('Autorizado')

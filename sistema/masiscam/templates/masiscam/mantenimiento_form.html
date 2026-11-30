@@ -3,7 +3,7 @@
 {% if sin_autorizacion %}<section class="mf-next" role="status" data-sin-autorizacion><div><p class="mf-eyebrow">SIGUIENTE PASO</p><h2>Esperando la aprobación de ADMINISTRADOR</h2><p>El mantenimiento se habilita cuando ADMINISTRADOR aprueba conjuntamente el informe técnico y la cotización.</p></div></section>
 {% else %}
 <section class="mf-decision" aria-label="Trabajos autorizados"><span class="mf-chip is-ok">Aprobado por ADMINISTRADOR</span><h2>Trabajos autorizados</h2>
-{% if trabajos %}<ul class="mf-trabajos" data-trabajos>{% for t in trabajos %}<li>{{ t.descripcion }}{% if t.cantidad %} <small>· {{ t.cantidad }} {{ t.unidad }}</small>{% endif %}</li>{% endfor %}</ul>{% else %}<p>{{ alcance_autorizado|linebreaksbr }}</p>{% endif %}</section>
+{% if trabajos %}<ul class="mf-trabajos" data-trabajos>{% for t in trabajos %}<li>{{ t.descripcion }}{% if t.cantidad %} <small>· {{ t.cantidad }}</small>{% endif %}</li>{% endfor %}</ul>{% else %}<p>{{ alcance_autorizado|linebreaksbr }}</p>{% endif %}</section>
 {% if actividad and not abierta %}<section class="mf-card p-3 mb-3" data-mantenimiento-enviado><h2>Mantenimiento finalizado</h2><span class="mf-chip is-ok">Finalizado</span>
 <p><strong>Resultado:</strong> {{ resultado.resultado|linebreaksbr }}</p>{% if resultado.observaciones %}<p><strong>Observaciones:</strong> {{ resultado.observaciones|linebreaksbr }}</p>{% endif %}
 <p><strong>Componentes intervenidos:</strong><br>{{ actividad.componentes|linebreaksbr }}</p>

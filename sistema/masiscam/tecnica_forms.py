@@ -88,8 +88,6 @@ class PiezaForm(BaseForm):
     descripcion=forms.CharField(required=False,max_length=20000,widget=forms.Textarea,label='Descripción manual (la biblioteca conserva su descripción)')
     numero_parte=forms.CharField(required=False,max_length=120,label='Número de parte; vacío si pendiente')
     cantidad=DecimalFlexible(max_digits=20,decimal_places=6,min_value=Decimal('0.000001'))
-    unidad=forms.CharField(required=False,max_length=80)
-    motivo_unidad_pendiente=forms.CharField(required=False,max_length=20000,widget=forms.Textarea)
     condicion=forms.CharField(max_length=20000,widget=forms.Textarea,label='Condición')
     accion=forms.CharField(max_length=20000,widget=forms.Textarea,label='Acción recomendada')
     motivo_manual=forms.CharField(required=False,max_length=20000,widget=forms.Textarea,label='Contexto / motivo de entrada manual')
@@ -140,7 +138,6 @@ class ComponenteForm(BaseForm):
     fabricante=forms.CharField(max_length=120,required=False)
     numero_parte=forms.CharField(max_length=120,required=False)
     descripcion=forms.CharField(max_length=20000,widget=forms.Textarea)
-    unidad=forms.CharField(max_length=80,required=False)
 
 
 class ParteForm(BaseForm):

@@ -3,6 +3,12 @@ from io import BytesIO
 from xml.sax.saxutils import escape
 
 
+def _fecha_iso(iso):
+    from datetime import date
+    try: return date.fromisoformat(str(iso)).strftime('%d/%m/%Y') if iso else ''
+    except ValueError: return str(iso or '')
+
+
 def cotizacion_comercial(s):
     """PDF comercial desde una versión congelada; no genera documentos fiscales."""
     from pathlib import Path
@@ -19,12 +25,12 @@ def cotizacion_comercial(s):
     image=Image(str(logo));ratio=image.imageHeight/image.imageWidth
     image.drawWidth=145;image.drawHeight=145*ratio
     if image.drawHeight>48:image.drawWidth*=48/image.drawHeight;image.drawHeight=48
-    top=Table([[image,[p('COTIZACIÓN',heading),p(s['referencia']),p(f"Versión {s['version']} | {s['fecha']}")]]],colWidths=[285,230])
+    top=Table([[image,[p('COTIZACIÓN',heading),p('N.º de cotización: '+str(s['referencia'])),p(f"Fecha de cotización: {s['fecha']} | Versión {s['version']}")]]],colWidths=[285,230])
     top.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'TOP'),('ALIGN',(0,0),(0,0),'LEFT'),('LINEBELOW',(0,0),(-1,-1),1.2,navy),('BOTTOMPADDING',(0,0),(-1,-1),15)]))
     c=s['cliente']
     info=Table([[p('Cliente: '+str(c.get('cliente',''))),p('RUC: '+str(c.get('ruc','')))],
         [p('Equipo: '+str(c.get('equipo',''))),p('Serie: '+str(c.get('serie','')))],
-        [p('Expediente: '+s['expediente']),p('Moneda: USD')]],colWidths=[300,215])
+        [p('Expediente: '+s['expediente']),p('Moneda: USD')]]+([[p('N.º de factura: '+str(s['factura'].get('numero') or '—')),p('Fecha de factura: '+str(_fecha_iso(s['factura'].get('fecha')) or '—'))]] if (s.get('factura') or {}).get('numero') or (s.get('factura') or {}).get('fecha') else []),colWidths=[300,215])
     info.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),0),('BOTTOMPADDING',(0,0),(-1,-1),5)]))
     heading_s=ParagraphStyle('heading_s',parent=body,fontName='Helvetica-Bold',fontSize=10.5,leading=14)
     white=ParagraphStyle('white',parent=small,textColor=colors.white,fontName='Helvetica-Bold')
@@ -41,14 +47,14 @@ def cotizacion_comercial(s):
             ('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#f4f7fa')]),
             ('LINEBELOW',(0,0),(-1,-1),.35,line)]))
         return table
-    servicios = tabla(('Tipo','Descripción','Cantidad','Unidad','P. unitario\nUSD','Subtotal\nUSD'),
-        [[r.get('tipo','').capitalize(), r.get('descripcion','')+(('\nTrabajo asociado al componente '+(('N.º '+str(r['componente_posicion'])+' · ') if r.get('componente_posicion') else '')+(r.get('componente_codigo') or '')+' '+(r.get('componente_descripcion') or '')) if r.get('componente') is not None else '')+(('\nAdicional de OFICINA, pendiente de revisión técnica. Justificación: '+r['justificacion']) if r.get('origen')=='OFICINA' and r.get('justificacion') else ''), r.get('cantidad',''), r.get('unidad',''),
+    servicios = tabla(('Tipo','Descripción','Cantidad','P. unitario\nUSD','Subtotal\nUSD'),
+        [[r.get('tipo','').capitalize(), r.get('descripcion','')+(('\nTrabajo asociado al componente '+(('N.º '+str(r['componente_posicion'])+' · ') if r.get('componente_posicion') else '')+(r.get('componente_codigo') or '')+' '+(r.get('componente_descripcion') or '')) if r.get('componente') is not None else '')+(('\nAdicional de OFICINA, pendiente de revisión técnica. Justificación: '+r['justificacion']) if r.get('origen')=='OFICINA' and r.get('justificacion') else ''), r.get('cantidad',''),
           r.get('precio_unitario',''), r.get('total','')] for r in s['lineas']],
-        [70,185,50,50,80,80], 'Sin servicios cotizados')
-    repuestos = tabla(('N.º en\nplano','Código','Descripción','Cantidad','Unidad','Compatibilidad'),
-        [[r.get('posicion',''), r.get('codigo',''), r.get('descripcion',''), r.get('cantidad',''), r.get('unidad',''),
+        [75,215,50,85,90], 'Sin servicios cotizados')
+    repuestos = tabla(('N.º en\nplano','Código','Descripción','Cantidad','Compatibilidad'),
+        [[r.get('posicion',''), r.get('codigo',''), r.get('descripcion',''), r.get('cantidad',''),
           r.get('compatibilidad','')] for r in s.get('repuestos', [])],
-        [45,70,150,45,45,160], 'Sin repuestos requeridos')
+        [45,75,160,50,185], 'Sin repuestos requeridos')
     totals=Table([[p('TOTAL DE SERVICIOS Y CONSUMIBLES (USD)'),p(s['total'],heading)]],colWidths=[285,230])
     totals.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),colors.HexColor('#edf3f8')),('VALIGN',(0,0),(-1,-1),'MIDDLE'),('TOPPADDING',(0,0),(-1,-1),12),('BOTTOMPADDING',(0,0),(-1,-1),12)]))
     acceptance=Table([[p('Nombre y cargo del cliente',small),p('Firma',small),p('Fecha',small)],['________________________','____________________','________________']],colWidths=[210,170,135])
@@ -83,8 +89,8 @@ def guia_repuestos(s):
     from reportlab.platypus import SimpleDocTemplate, Paragraph, LongTable, TableStyle, Spacer
     styles=getSampleStyleSheet()
     def p(value): return Paragraph(escape(str(value)),styles['BodyText'])
-    rows=[[p(x) for x in ['Código / descripción','Cantidad','Unidad']]]
-    rows += [[p(f"{r['codigo'] or 'Código pendiente'} · {r['descripcion']}"),p(r['cantidad']),p(r['unidad'])] for r in s['lineas']]
+    rows=[[p(x) for x in ['Código / descripción','Cantidad']]]
+    rows += [[p(f"{r['codigo'] or 'Código pendiente'} · {r['descripcion']}"),p(r['cantidad'])] for r in s['lineas']]
     table=LongTable(rows,colWidths=[305,75,115],repeatRows=1,splitInRow=1)
     table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eaf1f6')),
         ('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),9),

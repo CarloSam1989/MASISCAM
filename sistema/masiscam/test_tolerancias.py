@@ -108,7 +108,7 @@ class ToleranciasTests(ToleranciasBase,TestCase):
         comparaciones={x['parametro']:x['evaluacion'] for x in snap['verificacion']['comparaciones']}
         self.assertEqual(comparaciones,{'Backlash':'Dentro del rango configurado','Calibración total':'Fuera del rango configurado','Presión eje vertical':'Dentro del rango configurado',
             'Presión eje horizontal':'Fuera del rango configurado','Tolerancia de calibración':'Coincide con la tolerancia configurada'})
-        self.assertTrue(any(a.startswith('Fuera de lo configurado') and 'Calibración total 0.1 mm' in a and 'Presión eje horizontal 40 psi' in a for a in snap['advertencias']))
+        self.assertTrue(any(a.startswith('Fuera de lo configurado') and 'Calibración total 0.17 mm' in a and 'Presión eje horizontal 40 psi' in a for a in snap['advertencias']))
         self.assertEqual(c.estado,'FINALIZADA')
         self.assertFalse(DecisionCalibracion.objects.filter(calibracion=c).exists())   # sin aprobación adicional
         texto=self.texto_pdf(em)
@@ -231,8 +231,9 @@ class ToleranciasBrowserTests(ToleranciasBase,StaticLiveServerTestCase):
                     self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'),f'la hoja desborda a {ancho}px')
                     if ancho==1440:
                         page.locator('#id_unidad_longitud').select_option('mm');page.locator('#id_unidad_presion').select_option('psi')
+                        page.locator('input[name=shim_posicion]').first.fill('Vertical superior');page.locator('input[name=shim_espesor]').first.fill(VALORES_HOJA['SHIM-VS'])
                         for n,codigo in enumerate(('SHIM-VS','SHIM-VI','SHIM-H','BACKLASH','TOLERANCIA','CAL-TOTAL','MINIMO','MAXIMO','PRES-V','PRES-H')):
-                            page.locator(f'#id_param_{n}').fill(VALORES_HOJA[codigo])
+                            if codigo in ('BACKLASH','TOLERANCIA','PRES-V','PRES-H'): page.locator(f'#id_param_{n}').fill(VALORES_HOJA[codigo])
                         for n in range(16): page.locator(f'#id_medicion_{n}').fill(str(Decimal('0.11')+Decimal(n)/100))
                         page.get_by_role('button',name='Generar hoja de calibración').click()
                         expect(page.locator('[data-estado-hoja]')).to_have_text('Finalizada')

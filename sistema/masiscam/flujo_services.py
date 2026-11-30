@@ -1,4 +1,5 @@
 """Orquestación del relevo operativo, sin sustituir las reglas de las fases 2–6."""
+from datetime import date
 import uuid
 from urllib.parse import quote
 from decimal import Decimal, InvalidOperation, localcontext
@@ -243,14 +244,23 @@ def valorar_cotizacion(diag, detalle):
     factura=detalle.get('factura') or {}
     if not isinstance(factura,dict): raise ValidationError('Referencia de factura inválida.')
     numero=str(factura.get('numero','')).strip(); fecha=str(factura.get('fecha','')).strip()
-    if len(numero)>200 or bool(numero)!=bool(fecha): raise ValidationError('Indique número y fecha de la factura juntos.')
+    if len(numero)>200: raise ValidationError('Número de factura demasiado extenso.')
     if fecha:
         try: date.fromisoformat(fecha)
         except ValueError: raise ValidationError('Fecha de factura inválida.') from None
+    # El formulario exige la fecha; una llamada interna sin ella conserva la fecha de hoy (nunca queda vacía).
+    fecha_cot=str(detalle.get('fecha') or timezone.localdate().isoformat()).strip()
+    try: date.fromisoformat(fecha_cot)
+    except ValueError: raise ValidationError('La fecha de la cotización es obligatoria y debe ser válida.') from None
     condiciones=str(detalle.get('condiciones','')).strip()
     if len(condiciones)>20000: raise ValidationError('Condiciones comerciales demasiado extensas.')
-    return dict(moneda='USD',lineas=result,condiciones=condiciones,
+    return dict(moneda='USD',fecha=fecha_cot,lineas=result,condiciones=condiciones,
         total=format(total,'.2f'),factura=dict(numero=numero,fecha=fecha))
+
+
+def _fecha_es(iso):
+    try: return date.fromisoformat(str(iso)).strftime('%d/%m/%Y') if iso else ''
+    except ValueError: return ''
 
 
 @transaction.atomic
@@ -288,7 +298,8 @@ def generar_cotizacion_pdf(*,usuario,empresa,propuesta_id):
         recomendaciones=diag.recomendaciones,conclusiones=diag.conclusiones,revision=diag.revision)
     from .flujo_pdf import cotizacion_comercial
     contenido=cotizacion_comercial(dict(referencia=propuesta.snapshot['presupuesto_referencia'],
-        version=propuesta.version,fecha=timezone.localtime(propuesta.creado_en).strftime('%d/%m/%Y'),
+        version=propuesta.version,fecha=_fecha_es(precios.get('fecha')) or timezone.localtime(propuesta.creado_en).strftime('%d/%m/%Y'),
+        factura=precios.get('factura') or {},
         cliente=propuesta.snapshot['cliente'],expediente=propuesta.snapshot['numero'],lineas=lineas,repuestos=repuestos,diagnostico=diagnostico,
         total=precios['total'],observaciones=propuesta.observaciones,condiciones=precios.get('condiciones','')))
     archivo=ContentFile(contenido,name=f'cotizacion-v{propuesta.version}.pdf')
@@ -327,13 +338,13 @@ def cotizar(*, usuario, empresa, solicitud_id, clave, referencia, observaciones=
         informe = t.reservar_informe(usuario=usuario,empresa=empresa,diagnostico_id=obj.diagnostico_id,
             clave=uuid.uuid5(uuid.UUID(str(clave)), 'informe'))
         t.generar_informe(informe.pk)
-    alcance = '\n'.join(f"{p['cantidad']} {p['unidad']} · {p['codigo'] or 'Código pendiente'} · {p['descripcion']} · {p['accion']}" for p in obj.snapshot['piezas'])
+    alcance = '\n'.join(f"{p['cantidad']} · {p['codigo'] or 'Código pendiente'} · {p['descripcion']} · {p['accion']}" for p in obj.snapshot['piezas'])
     if not obj.snapshot['piezas']:
         alcance='Trabajo declarado sin repuestos.\n'+obj.diagnostico.recomendaciones+'\n'+obj.diagnostico.conclusiones
     datos=dict(alcance=alcance,observaciones=observaciones,presupuesto_referencia=referencia)
     if cotizacion is not None:
         datos['cotizacion']=cotizacion
-        servicios='\n'.join(f"{r['tipo'].capitalize()}: {r['cantidad']} {r['unidad']} {r['descripcion']} · unitario {r['precio_unitario']} · total {r['total']}" for r in cotizacion['lineas'])
+        servicios='\n'.join(f"{r['tipo'].capitalize()}: {r['cantidad']} {r['descripcion']} · unitario {r['precio_unitario']} · total {r['total']}" for r in cotizacion['lineas'])
         datos['alcance']=('Servicios cotizados ('+cotizacion['moneda']+'):\n'+servicios+'\nTotal: '+cotizacion['total']
             +'\nRepuestos requeridos (informativos, no incluidos en el valor):\n'+alcance
             +'\nCondiciones comerciales: '+cotizacion['condiciones'])

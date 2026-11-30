@@ -11,6 +11,10 @@ MODELS={AsignacionTecnica,Inspeccion,Diagnostico,EvidenciaTecnica,DecisionTecnic
     PiezaRequerida,EmisionInformeTecnico,EtapaExpediente,MapaPlano,PosicionPlano}
 
 
+import contextvars
+BAJA_PLANO=contextvars.ContextVar('masiscam_baja_plano',default=False)
+
+
 def parent(obj):
     if isinstance(obj,ParteReferenciaTecnica):
         return obj.referencia
@@ -55,7 +59,7 @@ def proteger(sender,instance,raw=False,using='default',**kwargs):
 
 @receiver(pre_delete,dispatch_uid='tecnica_proteger_borrado')
 def no_borrar(sender,instance,**kwargs):
-    if sender not in MODELS:
+    if sender not in MODELS or BAJA_PLANO.get():
         return
     if sender in {EvidenciaTecnica,PiezaRequerida} and not parent(instance).enviado_en:
         return

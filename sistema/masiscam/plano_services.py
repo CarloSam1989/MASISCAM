@@ -848,3 +848,83 @@ def crear_revision_catalogo(*, usuario, empresa, referencia_id, clave):
     destino = tecnica.guardar_referencia(usuario=usuario, empresa=empresa, clave=uuid.uuid5(clave, 'revision'), datos=datos)
     _heredar_marcadores(ref, destino, usuario, empresa, clave)
     return destino
+
+
+def dependencias_plano(ref):
+    """Datos históricos que impiden eliminar físicamente el plano (vacío si es eliminable)."""
+    from .models import Documento, EvidenciaTecnica, PiezaRequerida
+    motivos = []
+    if ref.expediente_trabajo_id:
+        motivos.append(f'Plano de trabajo del expediente {ref.expediente_trabajo.numero}.')
+    piezas = PiezaRequerida.objects.filter(parte__referencia=ref)
+    if piezas.exists():
+        exps = sorted(set(piezas.values_list('diagnostico__expediente__numero', flat=True)))
+        motivos.append(f'Piezas seleccionadas en diagnósticos de los expedientes {", ".join(exps)}.')
+    citas = EvidenciaTecnica.objects.filter(referencia=ref)
+    if citas.exists():
+        motivos.append(f'Citado como fuente en {citas.count()} evidencia(s) técnica(s).')
+    posteriores = ReferenciaTecnica.objects.filter(sustituye=ref)
+    if posteriores.exists():
+        motivos.append('Revisión base de ' + ', '.join(f'r{r.revision}' for r in posteriores) + '.')
+    return motivos
+
+
+def _documento_compartido(ref):
+    """True si otra entidad (otro plano, evidencia, informe, etc.) usa el mismo archivo."""
+    doc = ref.documento
+    for rel in doc._meta.related_objects:
+        qs = rel.related_model._base_manager.filter(**{rel.field.name: doc})
+        if rel.related_model is ReferenciaTecnica:
+            qs = qs.exclude(pk=ref.pk)
+        if qs.exists():
+            return True
+    return False
+
+
+def eliminar_plano(*, usuario, empresa, referencia_id, clave):
+    """Baja física de un plano de biblioteca sin dependencias históricas. Solo ADMINISTRADOR; idempotente."""
+    from django.db import connection
+    from .models import (AplicabilidadReferenciaEquipo, ParteReferenciaTecnica, MapaPlano as _Mapa)
+    from .tecnica_guards import BAJA_PLANO
+    with transaction.atomic():
+        tecnica._liblock(usuario, empresa, {'ADMIN'})
+        payload = dict(id=int(referencia_id))
+        previo = tecnica._libretry(empresa, clave, 'BIBLIOTECA_PLANO_ELIMINADO', payload)
+        if previo is not None:
+            return None
+        ref = ReferenciaTecnica.objects.select_for_update().select_related('documento').filter(
+            pk=referencia_id, empresa=empresa, tipo='PLANO').first()
+        if not ref:
+            raise ValidationError('El plano ya no existe o no pertenece a esta empresa.')
+        motivos = dependencias_plano(ref)
+        if motivos:
+            raise ValidationError('No se puede eliminar: ' + ' '.join(motivos) + ' Se conserva para no romper la trazabilidad; puede desactivarlo.')
+        doc = ref.documento
+        compartido = _documento_compartido(ref)
+        detalle = dict(codigo=ref.codigo, revision=ref.revision, titulo=ref.titulo, estado=ref.estado,
+            documento=doc.pk, archivo_eliminado=not compartido, partes=ref.partes.count(),
+            marcadores=PosicionPlano.objects.filter(mapa__referencia=ref).count())
+        ruta = doc.archivo.name
+        almacenamiento = doc.archivo.storage
+        token = BAJA_PLANO.set(True)
+        try:
+            with connection.cursor() as cur:
+                cur.execute("SELECT set_config('masiscam.baja_plano','on',true)")
+            PosicionPlano.objects.filter(mapa__referencia=ref).delete()
+            _Mapa.objects.filter(referencia=ref).delete()
+            ParteReferenciaTecnica.objects.filter(referencia=ref).delete()
+            AplicabilidadReferenciaEquipo.objects.filter(referencia=ref).delete()
+            ref.delete()
+            if not compartido:
+                doc.delete()
+        finally:
+            BAJA_PLANO.reset(token)
+            with connection.cursor() as cur:
+                cur.execute("SELECT set_config('masiscam.baja_plano','',true)")
+        from .models import Auditoria
+        Auditoria.objects.create(empresa=empresa, usuario=usuario, accion='BIBLIOTECA_PLANO_ELIMINADO',
+            objeto_tipo='BibliotecaTecnica', objeto_id=str(referencia_id),
+            detalle=dict(clave=str(clave), huella=tecnica._digest(payload), resultado=int(referencia_id), **detalle))
+        if not compartido and ruta:
+            transaction.on_commit(lambda: almacenamiento.delete(ruta))
+    return detalle

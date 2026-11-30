@@ -17,6 +17,7 @@
       const qtyText=(qtyInput ? qtyInput.value.trim() : row.dataset.cantidad) || '1';
       const output=row.querySelector('[data-total-linea]');
       if (!desc && !priceText) {output.textContent='';return;}
+      if (row.dataset.montoComponente && !priceText) {output.textContent='';return;}
       if (row.dataset.concepto && !priceText) {output.textContent='—';complete=false;return;}
       const price=scaled(priceText,2), qty=scaled(qtyText,6);
       if (!desc || price===null || qty===null) {output.textContent='—';complete=false;return;}
@@ -44,9 +45,10 @@
 document.addEventListener('click', event => {
   const boton = event.target.closest('[data-cotizar-componente]');
   if (!boton) return;
-  const bloque = document.getElementById('componente-' + boton.dataset.cotizarComponente);
-  if (!bloque) return;
-  bloque.hidden = false;
-  bloque.scrollIntoView({block: 'center'});
-  bloque.querySelector('[name$="_descripcion"]')?.focus();
+  const celda = boton.closest('[data-monto-componente]');
+  const campo = celda?.querySelector('[data-monto-campo]');
+  if (!campo) return;
+  boton.hidden = true;
+  campo.hidden = false;
+  campo.querySelector('input')?.focus();
 });

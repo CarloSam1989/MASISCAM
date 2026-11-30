@@ -28,7 +28,6 @@ class ComponenteTrabajoForm(BaseForm):
     posicion = forms.CharField(max_length=80, label='Número o posición en el plano')
     numero_parte = forms.CharField(max_length=120, required=False, label='Código, si figura en el plano')
     descripcion = forms.CharField(max_length=20000, label='Descripción del componente')
-    unidad = forms.CharField(max_length=80, required=False, label='Unidad, si figura en el plano')
     pagina = forms.CharField(max_length=40, required=False, label='Página')
 
 
@@ -42,11 +41,10 @@ class ConceptoForm(BaseForm):
     tipo=forms.ChoiceField(choices=[('MANTENIMIENTO','Mantenimiento'),('REPARACION','Reparación'),('SERVICIO','Servicio'),('CONSUMIBLE','Consumible')],label='Tipo')
     descripcion=forms.CharField(max_length=500,label='Descripción del trabajo o consumible')
     cantidad=DecimalFlexible(max_digits=20,decimal_places=6,min_value=Decimal('0.000001'),label='Cantidad')
-    unidad=forms.CharField(max_length=40,label='Unidad (p. ej. servicio, hora, L)')
 
 
 class CotizacionForm(BaseForm):
-    referencia=forms.CharField(max_length=200,label='Número y versión del presupuesto')
+    referencia=forms.CharField(max_length=200,label='Número de cotización')
     archivo=forms.FileField(required=False,label='Presupuesto PDF (puede adjuntarse antes de la aceptación)')
     observaciones=forms.CharField(required=False,widget=forms.Textarea(attrs={'rows':2}))
     condiciones=forms.CharField(required=False,max_length=20000,label='Condiciones comerciales',widget=forms.Textarea(attrs={'rows':3}))
@@ -57,8 +55,10 @@ class CotizacionForm(BaseForm):
         super().__init__(*args,**kwargs)
         self.filas=[]; self.extras=[]; self.conceptos=[]; self.componentes=[]; self.historica=False
         if solicitud is None: return
+        self.fields['fecha_cotizacion']=forms.DateField(label='Fecha de cotización',widget=forms.DateInput(attrs={'type':'date'},format='%Y-%m-%d'),
+            error_messages={'required':'Indique la fecha de la cotización.'})
         self.fields['factura_numero']=forms.CharField(max_length=200,required=False,label='Número de factura')
-        self.fields['factura_fecha']=forms.DateField(required=False,label='Fecha de factura',widget=forms.DateInput(attrs={'type':'date'}))
+        self.fields['factura_fecha']=forms.DateField(required=False,label='Fecha de factura',widget=forms.DateInput(attrs={'type':'date'},format='%Y-%m-%d'))
         actual=propuesta.snapshot.get('cotizacion',{}) if propuesta and propuesta.diagnostico_id==solicitud.diagnostico_id else {}
         if actual.get('moneda','USD')!='USD': actual={}
         previas=actual.get('lineas',[])
@@ -66,7 +66,8 @@ class CotizacionForm(BaseForm):
         adicionales=[r for r in previas if r.get('concepto') is None and 'pieza' not in r and r.get('componente') is None]
         por_componente={r['componente']:r for r in previas if r.get('componente') is not None}
         self.historica=not solicitud.snapshot.get('conceptos')
-        self.initial.update(condiciones=actual.get('condiciones',''),factura_numero=actual.get('factura',{}).get('numero',''),
+        from django.utils import timezone
+        self.initial.update(fecha_cotizacion=actual.get('fecha') or timezone.localdate().isoformat(),condiciones=actual.get('condiciones',''),factura_numero=actual.get('factura',{}).get('numero',''),
             factura_fecha=actual.get('factura',{}).get('fecha',''),
             referencia=propuesta.snapshot.get('presupuesto_referencia','') if propuesta else '',
             observaciones=propuesta.observaciones if propuesta else '')
@@ -83,27 +84,18 @@ class CotizacionForm(BaseForm):
             campos=dict(tipo=forms.ChoiceField(choices=[('SERVICIO','Servicio'),('CONSUMIBLE','Consumible')],required=False,label='Tipo'),
                 descripcion=forms.CharField(max_length=500,required=False,label='Servicio o consumible adicional'),
                 cantidad=DecimalFlexible(max_digits=20,decimal_places=6,min_value=Decimal('0.000001'),required=False,label='Cantidad'),
-                unidad=forms.CharField(max_length=40,required=False,label='Unidad'),
                 precio=DecimalFlexible(max_digits=14,decimal_places=2,min_value=0,required=False,label='Precio unitario (USD)'),
                 justificacion=forms.CharField(max_length=1000,required=False,label='Justificación (obligatoria)'))
             for nombre,campo in campos.items():
                 self.fields[f'x{i}_{nombre}']=campo
                 self.initial[f'x{i}_{nombre}']=previa.get('precio_unitario' if nombre=='precio' else nombre,'')
             self.extras.append({n:self[f'x{i}_{n}'] for n in campos}|dict(total=previa.get('total',''),indice=i))
-        # «COTIZAR» sobre un componente: un único trabajo técnico por pieza (se reutiliza si ya existe).
+        # «COTIZAR» sobre un componente: un único importe de servicio técnico por pieza (se reutiliza si ya existe).
         for pz in solicitud.snapshot.get('piezas',[]):
             previa=por_componente.get(pz['pieza'],{}); k=f"k{pz['pieza']}"
-            campos=dict(tipo=forms.ChoiceField(choices=[('SERVICIO','Servicio'),('CONSUMIBLE','Consumible')],required=False,label='Tipo'),
-                descripcion=forms.CharField(max_length=500,required=False,label='Mantenimiento o reparación del componente'),
-                cantidad=DecimalFlexible(max_digits=20,decimal_places=6,min_value=Decimal('0.000001'),required=False,label='Cantidad'),
-                unidad=forms.CharField(max_length=40,required=False,label='Unidad'),
-                precio=DecimalFlexible(max_digits=14,decimal_places=2,min_value=0,required=False,label='Precio unitario (USD)'),
-                justificacion=forms.CharField(max_length=1000,required=False,label='Justificación (obligatoria)'))
-            for nombre,campo in campos.items():
-                self.fields[f'{k}_{nombre}']=campo
-                self.initial[f'{k}_{nombre}']=previa.get('precio_unitario' if nombre=='precio' else nombre,'')
-            self.componentes.append(dict(pieza=pz,abierto=bool(previa),total=previa.get('total',''),
-                **{n:self[f'{k}_{n}'] for n in campos}))
+            self.fields[f'{k}_precio']=DecimalFlexible(max_digits=14,decimal_places=2,min_value=0,required=False,label='Importe del servicio técnico (USD)')
+            self.initial[f'{k}_precio']=previa.get('precio_unitario','')
+            self.componentes.append(dict(pieza=pz,abierto=bool(previa),total=previa.get('total',''),precio=self[f'{k}_precio']))
         for field in self.fields.values(): field.widget.attrs.setdefault('class','form-control')
         self.fields['archivo'].widget.attrs['accept']='.pdf,application/pdf'
 
@@ -111,31 +103,27 @@ class CotizacionForm(BaseForm):
         data=super().clean()
         if self.data.get('moneda','USD')!='USD':
             raise forms.ValidationError('Las nuevas cotizaciones se registran exclusivamente en USD.')
-        if bool(data.get('factura_numero'))!=bool(data.get('factura_fecha')):
-            raise forms.ValidationError('Registre juntos el número y la fecha de la factura.')
         self.lineas_validas=[]
         for c in self.conceptos:
             if data.get(f"c{c['id']}_precio") is not None:
                 self.lineas_validas.append(dict(concepto=c['id'],precio_unitario=str(data[f"c{c['id']}_precio"])))
         for i in range(self.EXTRAS if self.filas is not None else 0):
-            d={n:data.get(f'x{i}_{n}') for n in ('tipo','descripcion','cantidad','unidad','precio','justificacion')}
+            d={n:data.get(f'x{i}_{n}') for n in ('tipo','descripcion','cantidad','precio','justificacion')}
             if not (d['descripcion'] or d['precio'] is not None or d['cantidad'] is not None or d['justificacion']): continue
-            if not d['descripcion'] or d['precio'] is None or d['cantidad'] is None or not d['unidad']:
-                raise forms.ValidationError(f'El servicio adicional {i+1} requiere descripción, cantidad, unidad y precio unitario.')
+            if not d['descripcion'] or d['precio'] is None or d['cantidad'] is None:
+                raise forms.ValidationError(f'El servicio adicional {i+1} requiere descripción, cantidad y precio unitario.')
             if not (d['justificacion'] or '').strip():
                 raise forms.ValidationError(f'El servicio adicional {i+1} no fue registrado por TALLER: indique su justificación.')
             self.lineas_validas.append(dict(tipo=d['tipo'] or 'SERVICIO',descripcion=d['descripcion'],cantidad=str(d['cantidad']),
-                unidad=d['unidad'],precio_unitario=str(d['precio']),justificacion=d['justificacion'].strip()))
+                unidad='servicio',precio_unitario=str(d['precio']),justificacion=d['justificacion'].strip()))
         for comp in self.componentes:
-            k=f"k{comp['pieza']['pieza']}"
-            d={n:data.get(f'{k}_{n}') for n in ('tipo','descripcion','cantidad','unidad','precio','justificacion')}
-            if not (d['descripcion'] or d['precio'] is not None or d['cantidad'] is not None or d['justificacion']): continue
-            if not d['descripcion'] or d['precio'] is None or d['cantidad'] is None or not d['unidad']:
-                raise forms.ValidationError(f"El trabajo del componente «{comp['pieza'].get('descripcion','')}» requiere descripción, cantidad, unidad y precio unitario.")
-            if not (d['justificacion'] or '').strip():
-                raise forms.ValidationError(f"El trabajo del componente «{comp['pieza'].get('descripcion','')}» requiere justificación: pasa por revisión técnica.")
-            self.lineas_validas.append(dict(tipo=d['tipo'] or 'SERVICIO',descripcion=d['descripcion'],cantidad=str(d['cantidad']),
-                unidad=d['unidad'],precio_unitario=str(d['precio']),justificacion=d['justificacion'].strip(),componente=comp['pieza']['pieza']))
+            monto=data.get(f"k{comp['pieza']['pieza']}_precio")
+            if monto is None: continue
+            nombre=(comp['pieza'].get('descripcion') or comp['pieza'].get('codigo') or 'componente')
+            self.lineas_validas.append(dict(tipo='SERVICIO',descripcion=f'Servicio técnico del componente: {nombre}'[:500],cantidad='1',
+                unidad='servicio',precio_unitario=str(monto),
+                justificacion='Mantenimiento o reparación del componente solicitado mediante COTIZAR (servicio técnico; no incluye el repuesto).',
+                componente=comp['pieza']['pieza']))
         if (self.conceptos or self.extras) and not self.lineas_validas:
             raise forms.ValidationError('Indique al menos un servicio o consumible cotizado. Los repuestos no se cotizan.')
         return data
@@ -150,7 +138,7 @@ class CotizacionForm(BaseForm):
     def datos(self):
         data=self.cleaned_data
         return dict(referencia=data['referencia'],observaciones=data['observaciones'],archivo=data['archivo'],
-            cotizacion=dict(moneda='USD',condiciones=data['condiciones'],factura=dict(numero=data['factura_numero'],
+            cotizacion=dict(moneda='USD',fecha=data['fecha_cotizacion'].isoformat(),condiciones=data['condiciones'],factura=dict(numero=data['factura_numero'],
                 fecha=data['factura_fecha'].isoformat() if data['factura_fecha'] else ''),
                 lineas=self.lineas_validas))
 

@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import uuid
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from django.conf import settings
 from django.core.exceptions import PermissionDenied,ValidationError
 from django.core.files.base import ContentFile
@@ -578,10 +578,58 @@ def _validar_valores_hoja(parametros):
         raise ValidationError('El mínimo no puede ser mayor que el máximo.')
 
 
+CODIGOS_SHIM=('SHIM-VS','SHIM-VI','SHIM-H')
+CALCULADOS=('CAL-TOTAL','MINIMO','MAXIMO')   # derivados: el servidor los recalcula, no se confía en lo que envíe el navegador
+MAX_SHIMS=30
+
+
+def _shims_validos(lista):
+    """Filas de shims (posición + espesor numérico ≥ 0). Admite 1, 2, 3 o más; las filas totalmente vacías se descartan."""
+    if lista in (None,''): return []
+    if not isinstance(lista,(list,tuple)) or len(lista)>MAX_SHIMS: raise ValidationError(f'Shims inválidos: máximo {MAX_SHIMS} filas.')
+    filas=[]
+    for n,x in enumerate(lista,1):
+        if not isinstance(x,dict): raise ValidationError('Fila de shim inválida.')
+        pos=str(x.get('posicion') or '').strip();esp=x.get('espesor')
+        if esp in (None,'') and not pos: continue
+        if esp in (None,''): raise ValidationError(f'Shim {n}: indique el espesor.')
+        valor=decimal_seguro(esp)
+        if valor<0: raise ValidationError(f'Shim {n}: el espesor no puede ser negativo.')
+        if len(pos)>80: raise ValidationError(f'Shim {n}: la identificación es demasiado larga.')
+        filas.append(dict(posicion=pos or f'Shim {len(filas)+1}',espesor=format(valor,'f')))
+    return filas
+
+
+def calcular_hoja(parametros,valores_mediciones=None):
+    """Cálculos aritméticos de la hoja con Decimal: total de shims, Backlash + Tolerancia y mínimo/máximo de las mediciones registradas.
+
+    Son operaciones aritméticas sobre lo registrado; no constituyen una evaluación de conformidad técnica. Los campos vacíos no
+    entran en el cálculo y, sin datos, el resultado es None («Pendiente»), nunca cero."""
+    with localcontext() as ctx:
+        ctx.prec=80
+        shims=parametros.get('_shims')
+        total_shims=sum((Decimal(str(x['espesor'])) for x in shims),Decimal(0)) if shims else None
+        backlash,tolerancia=parametros.get('BACKLASH'),parametros.get('TOLERANCIA')
+        total=Decimal(str(backlash))+Decimal(str(tolerancia)) if backlash not in (None,'') and tolerancia not in (None,'') else None
+        nums=[Decimal(str(v)) for v in (valores_mediciones or []) if v not in (None,'')]
+    return dict(total_shims=total_shims,cal_total=total,minimo=min(nums) if nums else None,maximo=max(nums) if nums else None)
+
+
+def _txt(d):
+    return None if d is None else format(d,'f')
+
+
 def _parametros_hoja(v):
     permitidos={c for c,*_ in PARAMETROS_HOJA}
-    if set(v)-permitidos-{'_unidades'}: raise ValidationError('Parámetros fuera de la hoja de calibración.')
-    salida={k:(str(decimal_seguro(x,True)) if x not in (None,'') else None) for k,x in v.items() if k!='_unidades'}
+    if set(v)-permitidos-{'_unidades','_shims','_total_shims'}: raise ValidationError('Parámetros fuera de la hoja de calibración.')
+    salida={k:(str(decimal_seguro(x,True)) if x not in (None,'') else None) for k,x in v.items() if not k.startswith('_')}
+    if '_shims' in v:
+        salida['_shims']=_shims_validos(v['_shims'])
+        salida['_total_shims']=_txt(calcular_hoja(salida)['total_shims'])
+        for codigo in CODIGOS_SHIM: salida.pop(codigo,None)
+    calculo=calcular_hoja(salida)
+    if calculo['cal_total'] is not None: salida['CAL-TOTAL']=_txt(calculo['cal_total'])   # Backlash + Tolerancia, siempre del servidor
+    elif '_shims' in v: salida['CAL-TOTAL']=None
     unidades=v.get('_unidades') or {}
     if not isinstance(unidades,dict) or set(unidades)-set(UNIDADES_HOJA) or any(u not in (None,'') and u not in UNIDADES_HOJA[g] for g,u in unidades.items()):
         raise ValidationError('Unidad no admitida: elige una de la lista.')
@@ -599,7 +647,9 @@ def faltantes_hoja(c):
     """Campos obligatorios de la hoja de calibración que aún no están completos (texto para el técnico)."""
     p=c.parametros or {};unidades=p.get('_unidades',{});faltan=[]
     if not c.fecha: faltan.append('Fecha')
-    faltan += [nombre for codigo,nombre,_,_ in PARAMETROS_HOJA if p.get(codigo) in (None,'')]
+    derivados=set(CODIGOS_SHIM)|set(CALCULADOS)
+    faltan += [nombre for codigo,nombre,_,_ in PARAMETROS_HOJA if codigo not in derivados and p.get(codigo) in (None,'')]
+    if not (p.get('_shims') or [codigo for codigo in CODIGOS_SHIM if p.get(codigo) not in (None,'')]): faltan.append('Al menos un shim con su espesor')
     faltan += [etiqueta for grupo,etiqueta in GRUPOS_HOJA.items() if not unidades.get(grupo)]
     medidas={m.punto:m.valor for m in c.mediciones.all()}
     sin=[str(n) for n in range(1,17) if medidas.get(f'MED-{n:02}') is None]
@@ -607,11 +657,22 @@ def faltantes_hoja(c):
     return faltan
 
 
+def _recalcular_hoja(c):
+    """Recalcula en el servidor total de calibración, mínimo, máximo y total de shims con lo realmente guardado (sin tocar las mediciones)."""
+    p=dict(c.parametros or {})
+    r=calcular_hoja(p,[m.valor for m in c.mediciones.all()])
+    if r['cal_total'] is not None: p['CAL-TOTAL']=_txt(r['cal_total'])
+    p['MINIMO']=_txt(r['minimo']);p['MAXIMO']=_txt(r['maximo'])
+    if '_shims' in p: p['_total_shims']=_txt(r['total_shims'])
+    c.parametros=p
+
+
 def _finalizar_hoja(c,exp,usuario,clave,payload):
     """TALLER genera la hoja: queda FINALIZADA sin pasar por ADMINISTRADOR. Se congelan los datos del equipo y las tolerancias aprobadas usadas."""
     if c.sustituye_id and not c.motivo_revision.strip(): raise ValidationError('La revisión de la hoja necesita su motivo.')
     faltan=faltantes_hoja(c)
     if faltan: raise ValidationError('Para generar la hoja faltan: '+'; '.join(faltan)+'.')
+    _recalcular_hoja(c)
     _validar_valores_hoja(c.parametros)
     for e in c.evidencias.all():
         t.documento_valido(e.documento,exp.empresa)
@@ -678,8 +739,20 @@ def _snapshot_hoja(c):
             minimo=fila.get('minimo') if fila else None,maximo=fila.get('maximo') if fila else None,tolerancia=fila.get('tolerancia','') if fila else '',
             fuente=FUENTE_HOJA,criterio='',observaciones=m.observaciones if m else '',
             evaluacion=('Pendiente' if valor is None else 'Sin criterio de evaluación definido' if configurada and fila is None else _evaluar(valor,fila,longitud,calificativo))))
-    parametros=[dict(codigo=r['codigo'],nombre=r['nombre'],grupo=r['grupo'],unidad=unidades.get(r['grupo'],''),fuente=FUENTE_HOJA,
-        valor=_decimal_texto(Decimal(p[r['codigo']])) if p.get(r['codigo']) not in (None,'') else None) for r in d['parametros']]
+    nuevo_formato='_shims' in p
+    if not fija:   # borrador: los derivados se muestran siempre recalculados con lo guardado
+        p=dict(p);calc=calcular_hoja(p,[m.valor for m in ms.values()])
+        if calc['cal_total'] is not None: p['CAL-TOTAL']=_txt(calc['cal_total'])
+        p['MINIMO']=_txt(calc['minimo']);p['MAXIMO']=_txt(calc['maximo'])
+        if nuevo_formato: p['_total_shims']=_txt(calc['total_shims'])
+    NOMBRES={'CAL-TOTAL':'Total de calibración (Backlash + Tolerancia)','MINIMO':'Mínimo de las mediciones','MAXIMO':'Máximo de las mediciones'}
+    parametros=[dict(codigo=r['codigo'],nombre=NOMBRES.get(r['codigo'],r['nombre']) if nuevo_formato else r['nombre'],grupo=r['grupo'],unidad=unidades.get(r['grupo'],''),fuente=FUENTE_HOJA,
+        valor=_decimal_texto(Decimal(p[r['codigo']])) if p.get(r['codigo']) not in (None,'') else None) for r in d['parametros']
+        if not (nuevo_formato and r['codigo'] in CODIGOS_SHIM)]
+    if nuevo_formato: shims=[dict(posicion=x['posicion'],espesor=_decimal_texto(Decimal(x['espesor']))) for x in p.get('_shims') or []]
+    else: shims=[dict(posicion=n,espesor=_decimal_texto(Decimal(p[k]))) for k,n in zip(CODIGOS_SHIM,('Vertical superior','Vertical inferior','Horizontal')) if p.get(k) not in (None,'')]
+    total_shims=_decimal_texto(Decimal(p['_total_shims'])) if nuevo_formato and p.get('_total_shims') not in (None,'') else (
+        _decimal_texto(sum((Decimal(x['espesor']) for x in shims),Decimal(0))) if shims else None)
     valores={r['codigo']:r['valor'] for r in parametros}
     advertencias=[]
     if all(valores.get(k) is not None for k in ('CAL-TOTAL','MINIMO','MAXIMO')):
@@ -716,7 +789,7 @@ def _snapshot_hoja(c):
         tipo_equipo=c.plantilla.tipo_equipo,protocolo=c.plantilla.codigo,protocolo_version=c.plantilla.version,protocolo_huella=huella_plantilla(c.plantilla),
         tecnico=c.tecnico.username,tecnico_nombre=c.tecnico.get_full_name() or c.tecnico.username,fecha=c.fecha.isoformat() if c.fecha else '',
         instrumentos='',resultados='',observaciones=c.observaciones,estado=c.estado,decision=None,motivo_revision=c.motivo_revision,
-        equipo=equipo,configuracion=d.get('configuracion',{}),unidades=unidades,parametros=parametros,mediciones=mediciones,
+        equipo=equipo,configuracion=d.get('configuracion',{}),unidades=unidades,parametros=parametros,mediciones=mediciones,**(dict(shims=shims,total_shims=total_shims) if nuevo_formato else {}),
         verificacion=verificacion,advertencias=advertencias,
         evidencias=[dict(documento=e.documento_id,hash=e.documento.hash_sha256,clase=e.clase,leyenda=e.leyenda) for e in c.evidencias.select_related('documento').order_by('pk')])
 
@@ -810,6 +883,10 @@ def guardar_formato(*,usuario,empresa,calibracion_id,version,clave,datos,medicio
         c=Calibracion.objects.get(pk=calibracion_id)
         exp=expediente(usuario,empresa,c.expediente_id,{'TALLER'},True)
         repetida=Auditoria.objects.filter(expediente=exp,detalle__clave=str(uuid.uuid5(base,'datos'))).exists()
+        if isinstance(datos.get('parametros'),dict) and es_ficha(c.plantilla):
+            fusion={m.punto:m.valor for m in c.mediciones.all()};fusion.update({k:v for k,v in mediciones.items() if k in fusion or v is not None})
+            r=calcular_hoja({},fusion.values())
+            datos=dict(datos,parametros=dict(datos['parametros'],MINIMO=_txt(r['minimo']),MAXIMO=_txt(r['maximo'])))
         c=guardar(usuario=usuario,empresa=empresa,calibracion_id=c.pk,version=version,clave=uuid.uuid5(base,'datos'),datos=datos)
         if repetida:
             return c
