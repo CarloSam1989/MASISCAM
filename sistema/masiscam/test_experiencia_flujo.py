@@ -62,7 +62,7 @@ class ExperienciaTests(TestCase):
         self.ingreso(fotos=False)
         self.assertFalse(ConfirmacionRecepcion.objects.filter(recepcion=self.exp.recepcion).exists())
         ficha=reverse('masiscam:taller_equipo',args=[self.equipo.pk])
-        self.assertContains(self.client.get(ficha),'Iniciar inspección')
+        self.assertContains(self.client.get(ficha),'Seleccionar piezas'); self.assertNotContains(self.client.get(ficha),'Iniciar inspección')
         qa.inspeccion_enviada(self.empresa,self.taller,self.exp)
         self.assertContains(self.client.get(ficha),'Seleccionar piezas')
         d=qa.diagnostico_enviado(self.empresa,self.taller,self.exp)
@@ -92,7 +92,7 @@ class ExperienciaTests(TestCase):
         self.assertRedirects(response,detalle_url+f'?expediente={exp.pk}')
         self.assertEqual(self.client.get(response.url).status_code,200)
         self.assertFalse(ConfirmacionRecepcion.objects.filter(recepcion=exp.recepcion).exists())
-        self.assertContains(self.client.get(response.url),'Iniciar inspección')
+        self.assertContains(self.client.get(response.url),'Seleccionar piezas'); self.assertNotContains(self.client.get(response.url),'Iniciar inspección')
 
     def test_iniciar_inspeccion_crea_borradores_y_bloquea_envio_prematuro(self):
         self.ingreso(fotos=False)
@@ -210,7 +210,7 @@ class ExperienciaTests(TestCase):
         from . import plano_services as planos, tecnica_services as tecnica, operacion_services as operacion
         self.ingreso(fotos=False)
         self.assertFalse(ConfirmacionRecepcion.objects.filter(recepcion=self.exp.recepcion).exists())
-        self.assertContains(self.client.get(reverse('masiscam:taller_equipo',args=[self.equipo.pk])),'Iniciar inspección')
+        self.assertContains(self.client.get(reverse('masiscam:taller_equipo',args=[self.equipo.pk])),'Seleccionar piezas'); self.assertNotContains(self.client.get(reverse('masiscam:taller_equipo',args=[self.equipo.pk])),'Iniciar inspección')
         qa.inspeccion_enviada(self.empresa,self.taller,self.exp)
         self.planta=self.usuarios['PLANTA']
         self.diag=tecnica.crear_revision(usuario=self.taller,empresa=self.empresa,

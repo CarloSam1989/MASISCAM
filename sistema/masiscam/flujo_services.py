@@ -558,8 +558,8 @@ def resumen(exp, usuario):
             mensaje='Para confirmar la recepción, adjunta una fotografía general del equipo'
         if role=='TALLER': accion=action('Completar recepción',url=reverse('masiscam:expediente_detalle',args=[exp.pk]))
     elif not ins:
-        mensaje='Registra la inspección inicial. No se solicitan reparaciones ni calibraciones en esta etapa.'
-        if role=='TALLER': accion=action('Iniciar inspección',op='inspeccion')
+        mensaje='Trabaja con las piezas del plano aplicable (PDF con marcadores) para seleccionarlas. No se solicitan reparaciones ni calibraciones en esta etapa.'
+        if role=='TALLER': accion=action('Seleccionar piezas',op='inspeccion')
     elif not ins.enviado_en and not sol:
         mensaje='Selecciona las piezas y completa y envía la inspección antes de validar el diagnóstico.'
         if role=='TALLER' and not diag:

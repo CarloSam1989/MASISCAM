@@ -100,7 +100,7 @@ class ExperienciaBrowserTests(StaticLiveServerTestCase):
                         page.locator('#id_motivo_sin_guia').fill('Ingreso ficticio sin remisión')
                         page.get_by_role('button',name='Confirmar recepción',exact=True).click()
                         page.wait_for_url('**/taller/equipos/**')
-                        expect(page.get_by_role('button',name='Iniciar inspección')).to_be_visible()
+                        expect(page.get_by_role('button',name='Seleccionar piezas').first).to_be_visible(); expect(page.get_by_role('button',name='Iniciar inspección')).to_have_count(0)
                         for width in (1440,768,390):
                             page.set_viewport_size({'width':width,'height':1000})
                             for nombre,url,texto in [
@@ -194,8 +194,10 @@ class ExperienciaBrowserTests(StaticLiveServerTestCase):
                 context.add_cookies([dict(name=settings.SESSION_COOKIE_NAME,value=cookie,url=self.live_server_url)])
                 page=context.new_page()
                 self.assertEqual(page.goto(detalle_url).status,200)
-                button=page.get_by_role('button',name='Iniciar inspección',exact=True)
-                select=page.get_by_role('button',name='Seleccionar piezas',exact=True)
+                expect(page.get_by_role('button',name='Iniciar inspección')).to_have_count(0)   # el botón antiguo ya no existe
+                button=page.locator('.mf-next').get_by_role('button',name='Seleccionar piezas',exact=True)   # «Siguiente paso»
+                expect(button).to_have_count(1)
+                select=page.locator('nav').get_by_role('button',name='Seleccionar piezas',exact=True)   # el acceso inferior se mantiene fuera de la tarjeta
                 expect(button).to_be_enabled()
                 expect(select).to_be_enabled()
                 form=button.locator('xpath=ancestor::form')

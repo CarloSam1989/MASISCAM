@@ -114,7 +114,7 @@ class BajaPlanoTests(TestCase):
         self.assertIn('btn btn-sm btn-danger', html)
         self.assertIn('value="eliminar_plano"', html)
         self.assertIn(f'revisión {self.ref.revision}', html)
-        self.assertIn('confirm(', html)
+        self.assertIn('data-confirm=', html); self.assertNotIn('confirm(', html); self.assertNotIn('onsubmit', html)   # SweetAlert, nunca el cuadro nativo
         self.assertIn('value="eliminar_plano"', self.client.get(url).content.decode())
         for user in (self.oficina, self.tecnico):
             self.client.force_login(user)
@@ -339,16 +339,21 @@ class BajaPlanoNavegadorTests(StaticLiveServerTestCase):
                         else:
                             expect(boton.first).to_be_visible()
                             self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'), f'desborda a {ancho}px')
-                            mensajes = []
-                            page.once('dialog', lambda d: (mensajes.append(d.message), d.dismiss()))
+                            nativos = []
+                            page.on('dialog', lambda d: (nativos.append(d.message), d.dismiss()))   # un cuadro nativo del navegador haría fallar la prueba
                             boton.first.click()
-                            self.assertIn(f'revisión {self.ref.revision}', mensajes[0]); self.assertIn(self.ref.titulo, mensajes[0])
+                            popup = page.locator('.swal2-popup')
+                            expect(popup).to_be_visible()
+                            expect(popup).to_contain_text(f'revisión {self.ref.revision}'); expect(popup).to_contain_text(self.ref.titulo)
+                            popup.get_by_role('button', name='Cancelar').click()
+                            expect(popup).to_have_count(0)
                             self.assertTrue(ReferenciaTecnica.objects.filter(pk=self.ref.pk).exists())   # cancelar no borra
                             if ancho == 390:
-                                page.once('dialog', lambda d: d.accept())
                                 boton.first.click()
+                                page.locator('.swal2-popup').get_by_role('button', name='Sí, continuar').click()
                                 expect(page.locator('[data-masiscam-message]').first).to_contain_text('Dado de baja del catálogo')   # el aviso se transforma en notificación: se comprueba su contenido
                                 expect(page.locator('table')).not_to_contain_text(self.ref.codigo)
+                            self.assertEqual(nativos, [])
                         page.wait_for_load_state('networkidle'); ctx.close()
             finally:
                 try: browser.close()
