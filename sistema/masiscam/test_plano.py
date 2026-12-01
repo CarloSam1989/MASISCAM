@@ -50,7 +50,7 @@ class PlanoTests(TestCase):
     def guardar(self, **kwargs):
         self.diag.refresh_from_db()
         datos = dict(origen='BIBLIOTECA', parte_id=self.parte.pk, cantidad='2.5', unidad='unidad',
-            condicion='Desgaste observado QA', accion='EVALUAR', observaciones='Evaluación sintética QA')
+            condicion='Desgaste observado QA', accion='REEMPLAZAR', observaciones='Evaluación sintética QA')
         datos.update(kwargs.pop('datos', {}))
         return svc.guardar_seleccion(usuario=kwargs.pop('usuario', self.tecnico), empresa=self.empresa,
             diagnostico_id=self.diag.pk, version=kwargs.pop('version', self.diag.version_edicion),
@@ -194,7 +194,7 @@ class PlanoTests(TestCase):
         mapa = ref.mapas.order_by('-version').first()
         datos = dict(usuario=self.tecnico, empresa=self.empresa, referencia_id=ref.pk, diagnostico_id=self.diag.pk,
             clave=uuid.uuid4(), version=self.diag.version_edicion, mapa_version=mapa.version if mapa else 0,
-            operacion='guardar', cantidad='2', condicion='Desgaste QA', unidad='unidad', accion='EVALUAR')
+            operacion='guardar', cantidad='2', condicion='Desgaste QA', unidad='unidad', accion='REEMPLAZAR')
         datos.update(kw)
         return svc.guardar_posicion_trabajo(**datos)
 

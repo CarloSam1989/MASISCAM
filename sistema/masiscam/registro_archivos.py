@@ -52,15 +52,15 @@ def sincronizar_archivo(archivo_id, contenido=None):
         servicio = GoogleDriveService()
         # Reserve independently of the transaction which transmits bytes.
         with transaction.atomic():
-            archivo = ArchivoRegistro.objects.select_for_update().get(pk=archivo_id)
+            archivo = ArchivoRegistro.objects.select_for_update(of=("self",),no_key=True).get(pk=archivo_id)
             if not archivo.drive_file_id and contenido is not None:
                 archivo.drive_file_id = servicio.drive.files().generateIds(count=1, space="drive", type="files").execute()["ids"][0]
                 archivo.save(update_fields=["drive_file_id"])
         with transaction.atomic():
             # Same lock order as folder creation/deletion, across workers and web.
-            Empresa.objects.select_for_update().order_by("pk").first()
-            registro = RegistroEquipo.objects.select_for_update().get(pk=archivo.registro_id)
-            archivo = ArchivoRegistro.objects.select_for_update().get(pk=archivo_id)
+            Empresa.objects.select_for_update(of=("self",),no_key=True).order_by("pk").first()
+            registro = RegistroEquipo.objects.select_for_update(of=("self",),no_key=True).get(pk=archivo.registro_id)
+            archivo = ArchivoRegistro.objects.select_for_update(of=("self",),no_key=True).get(pk=archivo_id)
             if archivo.estado == ArchivoRegistro.Estado.DISPONIBLE:
                 return True
             if registro.drive_folder_id != carpeta:

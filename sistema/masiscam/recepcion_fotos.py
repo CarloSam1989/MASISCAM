@@ -37,7 +37,7 @@ def origen(recepcion, token, bloquear=False):
             pk = int(token)
             qs = recepcion.evidencias.filter(pk=pk, tipo='FOTO').select_related('documento')
             if bloquear:
-                qs = qs.select_for_update()
+                qs = qs.select_for_update(of=("self",),no_key=True)
             return qs.get().documento
         except (ValueError, EvidenciaRecepcion.DoesNotExist):
             raise ValidationError('Fotografía fuera del equipo autorizado o no disponible.') from None
@@ -45,7 +45,7 @@ def origen(recepcion, token, bloquear=False):
         prefix, pk = token.split(':')
         qs = fuentes(recepcion)[{'d': 0, 'a': 1}[prefix]]
         if bloquear:
-            qs = qs.select_for_update()
+            qs = qs.select_for_update(of=("self",),no_key=True)
         return qs.get(pk=int(pk))
     except (ValueError, KeyError, Documento.DoesNotExist, ArchivoRegistro.DoesNotExist):
         raise ValidationError('Fotografía fuera del equipo autorizado o no disponible.') from None

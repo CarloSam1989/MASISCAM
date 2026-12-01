@@ -60,12 +60,13 @@ def crear_carpeta_equipo(equipo_id):
 def crear_carpeta_proyecto(proyecto_id):
     if not settings.GOOGLE_DRIVE_ENABLED:
         return ""
-    from .models import Empresa, Proyecto
+    from .models import Proyecto
     from .services import GoogleDriveService
     try:
+        # Se bloquea solo la fila del proyecto y sin conflicto con las claves foráneas (FOR NO KEY UPDATE): las altas de
+        # documentos y auditorías que referencian al proyecto/empresa no esperan ni forman ciclos con esta tarea.
         with transaction.atomic():
-            Empresa.objects.select_for_update().order_by("pk").first()
-            proyecto = Proyecto.objects.select_for_update().get(pk=proyecto_id)
+            proyecto = Proyecto.objects.select_for_update(of=("self",), no_key=True).get(pk=proyecto_id)
             if proyecto.drive_folder_id:
                 return proyecto.drive_folder_id
             carpeta, _ = GoogleDriveService().crear_estructura_proyecto(proyecto)
@@ -75,6 +76,20 @@ def crear_carpeta_proyecto(proyecto_id):
             return proyecto.drive_folder_id
     except Exception:
         raise DriveSyncError("No se pudo sincronizar el proyecto con Drive.") from None
+
+
+MENSAJE_CUOTA_DRIVE = "Cuota de almacenamiento de Drive excedida. El PDF local y su SHA-256 están conservados; se sincronizará cuando se libere espacio."
+
+
+def cuota_drive_excedida(error):
+    """403 storageQuotaExceeded: bloqueo por cuota de la cuenta, no una falla transitoria de conexión."""
+    if getattr(getattr(error, "resp", None), "status", None) != 403:
+        return False
+    contenido = getattr(error, "content", b"") or b""
+    if isinstance(contenido, bytes):
+        contenido = contenido.decode("utf-8", "ignore")
+    razones = [str(d.get("reason", "")) for d in (getattr(error, "error_details", None) or []) if isinstance(d, dict)]
+    return "storageQuotaExceeded" in contenido or "storageQuotaExceeded" in razones
 
 
 @shared_task(**TASK_OPTIONS)
@@ -90,16 +105,25 @@ def sincronizar_documento(documento_id):
             return ""
         servicio = GoogleDriveService()
         servicio.reservar_documento(documento_id)
+        # 1) Decisión breve y bloqueo solo de la fila del documento.
         with transaction.atomic():
-            documento = Documento.objects.select_for_update().select_related("proyecto").get(pk=documento_id)
+            documento = Documento.objects.select_for_update(of=("self",), no_key=True).get(pk=documento_id)
             if documento.estado_sincronizacion == Documento.Sincronizacion.ARCHIVADO:
                 return ""
             if documento.drive_file_id and documento.estado_sincronizacion == Documento.Sincronizacion.SINCRONIZADO:
                 return documento.drive_file_id
-            if not documento.equipo_id and not documento.proyecto.drive_folder_id:
-                crear_carpeta_proyecto(documento.proyecto_id)
-                documento.proyecto.refresh_from_db()
-            resultado = servicio.subir_documento(documento)
+        # 2) Operaciones remotas FUERA de toda transacción: no retienen bloqueos de PostgreSQL mientras esperan a Drive.
+        #    La subida es idempotente (ID reservado; un 409 verifica la copia existente), así que repetirla es seguro.
+        documento = Documento.objects.select_related("proyecto").get(pk=documento_id)
+        if not documento.equipo_id and not documento.proyecto.drive_folder_id:
+            crear_carpeta_proyecto(documento.proyecto_id)
+            documento.proyecto.refresh_from_db()
+        resultado = servicio.subir_documento(documento)
+        # 3) Registro del resultado en otra transacción breve.
+        with transaction.atomic():
+            documento = Documento.objects.select_for_update(of=("self",), no_key=True).get(pk=documento_id)
+            if documento.estado_sincronizacion == Documento.Sincronizacion.ARCHIVADO:
+                return ""
             documento.drive_file_id = resultado["id"]
             documento.drive_view_url = resultado.get("webViewLink", "")
             documento.drive_download_url = resultado.get("webContentLink", "")
@@ -108,6 +132,13 @@ def sincronizar_documento(documento_id):
             documento.save(update_fields=["drive_file_id", "drive_view_url", "drive_download_url", "estado_sincronizacion", "error_sincronizacion"])
             return documento.drive_file_id
     except Exception as exc:
+        cause = exc.__cause__ if isinstance(exc, DriveSyncError) and exc.__cause__ else exc
+        if cuota_drive_excedida(cause) or cuota_drive_excedida(exc):
+            # No se reintenta de inmediato: es un bloqueo por cuota. El documento queda PENDIENTE con su copia local intacta.
+            logging.getLogger(__name__).warning("Drive pendiente: documento=%s causa=DRIVE_CUOTA_EXCEDIDA", documento_id)
+            Documento.objects.filter(pk=documento_id).exclude(estado_sincronizacion=Documento.Sincronizacion.ARCHIVADO).update(
+                estado_sincronizacion=Documento.Sincronizacion.PENDIENTE, error_sincronizacion=MENSAJE_CUOTA_DRIVE)
+            return ""
         # Never log provider bodies, credentials, URLs or local paths.
         from pathlib import Path
         if not settings.GOOGLE_DRIVE_CREDENTIALS_FILE or not settings.GOOGLE_DRIVE_ROOT_FOLDER_ID:

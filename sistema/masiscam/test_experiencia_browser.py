@@ -12,7 +12,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import test_taller, test_tecnica as qa
-from .models import AsignacionTecnica, ConfirmacionRecepcion, SolicitudRepuestos
+from .models import AsignacionTecnica, ConfirmacionRecepcion, PiezaRequerida, SolicitudRepuestos
+from .test_plano_browser import en_hilo
 from .recepcion_services import abrir_recepcion
 from .recepcion_confirmacion import confirmar_recepcion
 from .tecnica_models import Diagnostico, Inspeccion
@@ -209,8 +210,10 @@ class ExperienciaBrowserTests(StaticLiveServerTestCase):
                 expect(page).to_have_url(re.compile(r'.*/app/biblioteca-tecnica/\d+/plano/\?diagnostico=\d+&flujo=1'))
                 expect(page.locator('#pl-app')).to_have_attribute('data-ready','true',timeout=20000)
                 expect(page.locator('#pl-canvas')).to_be_visible()
-                page.get_by_role('link',name='Volver al trabajo').click()
-                expect(page).to_have_url(flujo_url)
+                expect(page.get_by_role('link',name='Volver al trabajo')).to_have_count(0)   # la navegación de regreso son las migas de pan y «Continuar al diagnóstico»
+                expect(page.get_by_role('link',name='Seleccionar piezas',exact=True)).to_have_count(0)   # ya está en el visor de selección
+                page.get_by_role('link',name='Continuar al diagnóstico').click()
+                expect(page).to_have_url(re.compile('^'+re.escape(flujo_url)+r'(#mf-diagnostico)?$'))
                 select_link=page.get_by_role('link',name='Seleccionar piezas',exact=True)
                 expect(select_link).to_be_enabled()
                 select_link.click()
@@ -235,8 +238,10 @@ class ExperienciaBrowserTests(StaticLiveServerTestCase):
                         page.get_by_role('button',name='Guardar pieza').click()
                     self.assertEqual(saved.value.status,200,saved.value.text())
                     expect(page.locator('#pl-count')).to_have_text(str(index+1),timeout=15000)  # se recarga tras guardar
-                page.get_by_role('link',name='Volver al trabajo').click()
-                expect(page).to_have_url(flujo_url)
+                expect(page.get_by_role('link',name='Volver al trabajo')).to_have_count(0)   # la navegación de regreso son las migas de pan y «Continuar al diagnóstico»
+                expect(page.get_by_role('link',name='Seleccionar piezas',exact=True)).to_have_count(0)   # ya está en el visor de selección
+                page.get_by_role('link',name='Continuar al diagnóstico').click()
+                expect(page).to_have_url(re.compile('^'+re.escape(flujo_url)+r'(#mf-diagnostico)?$'))
                 # Flujo vigente: el envío a OFICINA exige validar antes el diagnóstico, y un plano provisional no se valida:
                 # el botón sigue deshabilitado y el error real se muestra (no se oculta).
                 # En la selección ya no hay envío: se continúa al diagnóstico y el envío aparece tras validarlo.
@@ -251,9 +256,22 @@ class ExperienciaBrowserTests(StaticLiveServerTestCase):
                 unico.get_by_role('button',name='Guardar avance',exact=True).click()
                 expect(page.locator('#mf-diagnostico [name=fallas]')).to_have_value('Falla QA')
                 # Dos piezas seleccionadas (PDF y lista) sobre el plano provisional: validar no falla por la referencia.
+                # Las piezas se seleccionaron solo para evaluación (acción «Evaluar»): declarar «Se requieren repuestos» es una contradicción
+                # y el error nombra las piezas concretas; no se elimina ninguna pieza ni fotografía.
                 page.get_by_role('button',name=re.compile('Validar diagnóstico')).click()
+                expect(page.get_by_text('ninguna pieza está marcada para reemplazo').first).to_be_visible()
+                expect(page.get_by_text('Componente QA').first).to_be_visible()
+                self.assertEqual(en_hilo(lambda: PiezaRequerida.objects.filter(diagnostico__expediente=exp).count()),2)
+                # «No se requieren repuestos»: los componentes para evaluación se conservan y el diagnóstico se valida.
+                unico=page.locator('#mf-diagnostico')
+                unico.locator('[name=repuestos]').select_option('SIN_REPUESTOS')
+                unico.get_by_role('button',name='Guardar avance',exact=True).click()
+                expect(page.locator('#mf-diagnostico [name=repuestos]')).to_have_value('SIN_REPUESTOS')
+                page.get_by_role('button',name=re.compile('Validar diagnóstico')).click()
+                expect(page.get_by_text('ninguna pieza está marcada para reemplazo')).to_have_count(0)
                 expect(page.get_by_text('No se confirmó el avance')).to_have_count(0)
                 expect(page.get_by_text('ya no está publicado o aplicable')).to_have_count(0)
+                self.assertEqual(en_hilo(lambda: PiezaRequerida.objects.filter(diagnostico__expediente=exp).count()),2)
                 context.close()
             finally:
                 browser.close()

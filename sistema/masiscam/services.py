@@ -157,7 +157,7 @@ class GoogleDriveService:
         """Commit the remote ID before any upload, independently of final DB save."""
         from .models import Documento
         with transaction.atomic():
-            documento = Documento.objects.select_for_update().get(pk=documento_id)
+            documento = Documento.objects.select_for_update(of=("self",),no_key=True).get(pk=documento_id)
             if documento.drive_file_id:
                 return documento.drive_file_id
             if not documento.drive_upload_id:
@@ -243,8 +243,8 @@ def sincronizar_carpeta_equipo(equipo_id):
     try:
         with transaction.atomic():
             # Serializar la raiz compartida, incluso entre empresas con la misma razon social.
-            Empresa.objects.select_for_update().order_by("pk").first()
-            equipo = Equipo.objects.select_for_update().get(pk=equipo_id)
+            Empresa.objects.select_for_update(of=("self",),no_key=True).order_by("pk").first()
+            equipo = Equipo.objects.select_for_update(of=("self",),no_key=True).get(pk=equipo_id)
             if equipo.drive_folder_id:
                 return equipo.drive_folder_id
             carpeta = GoogleDriveService().crear_estructura_equipo(equipo)

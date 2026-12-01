@@ -140,10 +140,10 @@ def abrir_recepcion(*, usuario, empresa, equipo_id, cliente_id, clave, tipo, fec
     with transaction.atomic():
         # The existing Drive services lock the first Empresa. Take the same lock
         # first, then company/equipment/record, preventing inverse lock ordering.
-        Empresa.objects.select_for_update().order_by("pk").first()
-        Empresa.objects.select_for_update().get(pk=empresa.pk, activa=True)
+        Empresa.objects.select_for_update(of=("self",),no_key=True).order_by("pk").first()
+        Empresa.objects.select_for_update(of=("self",),no_key=True).get(pk=empresa.pk, activa=True)
         autorizar(usuario, empresa, escribir=True)
-        equipo = Equipo.objects.select_for_update().select_related("cliente", "proyecto").filter(
+        equipo = Equipo.objects.select_for_update(of=("self",),no_key=True).select_related("cliente", "proyecto").filter(
             pk=equipo_id, proyecto__empresa=empresa, cliente_id=cliente_id,
             cliente__empresa=empresa).exclude(estado="INACTIVO").exclude(proyecto__estado="ARCHIVADO").first()
         if not equipo:
@@ -161,7 +161,7 @@ def abrir_recepcion(*, usuario, empresa, equipo_id, cliente_id, clave, tipo, fec
                 raise ValidationError("Clave de envío utilizada con datos diferentes.")
             return exp
         contador, _ = ContadorExpediente.objects.get_or_create(empresa=empresa)
-        contador = ContadorExpediente.objects.select_for_update().get(pk=contador.pk)
+        contador = ContadorExpediente.objects.select_for_update(of=("self",),no_key=True).get(pk=contador.pk)
         contador.ultimo_numero += 1
         contador.save(update_fields=["ultimo_numero"])
         registro = RegistroEquipo(equipo=equipo, tipo=tipo, fecha=fecha.date(), clave_creacion=clave)
@@ -201,7 +201,7 @@ def abrir_recepcion(*, usuario, empresa, equipo_id, cliente_id, clave, tipo, fec
 def reservar_guia(*, usuario, empresa, expediente_id, clave, nueva_version=False):
     autorizar(usuario, empresa, escribir=True)
     with transaction.atomic():
-        exp = ExpedienteMantenimiento.objects.select_for_update().get(pk=expediente_id, empresa=empresa)
+        exp = ExpedienteMantenimiento.objects.select_for_update(of=("self",),no_key=True).get(pk=expediente_id, empresa=empresa)
         autorizar_expediente(usuario, empresa, exp)
         from .models import ConfirmacionRecepcion
         confirmada = ConfirmacionRecepcion.objects.filter(recepcion=exp.recepcion).select_related("guia").first()
@@ -254,7 +254,7 @@ def generar_guia(guia_id):
         fotos.append(leer(source))
     contenido = construir_guia(guia.snapshot, fotos)
     with transaction.atomic():
-        guia = EmisionGuiaIngreso.objects.select_for_update().get(pk=guia_id)
+        guia = EmisionGuiaIngreso.objects.select_for_update(of=("self",),no_key=True).get(pk=guia_id)
         if guia.documento_id:
             verificar_copia_persistente(guia.documento)
             return guia.documento_id

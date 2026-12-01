@@ -63,7 +63,8 @@ class RevisionForm(BaseForm):
         for name,label in names.items():
             self.fields[name]=forms.CharField(required=False,max_length=20000,label=label,widget=forms.Textarea(attrs={'class':'form-control','rows':3}))
         if tipo=='DIAGNOSTICO':
-            self.fields['repuestos']=forms.ChoiceField(choices=Diagnostico._meta.get_field('repuestos').choices,widget=forms.Select(attrs={'class':'form-select'}))
+            self.fields['repuestos']=forms.ChoiceField(choices=[('PENDIENTE','Seleccione una opción'),('REQUERIDOS','Se requieren repuestos'),('SIN_REPUESTOS','No se requieren repuestos')],
+                label='Repuestos',widget=forms.Select(attrs={'class':'form-select'}))
 
 
 class EvidenciaForm(BaseForm):

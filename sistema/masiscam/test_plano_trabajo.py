@@ -66,7 +66,7 @@ class TrabajoFixture:
         self.diag.refresh_from_db()
         response = self.client.post(reverse('masiscam:plano_pieza', args=[self.diag.pk]),
             dict(clave=uuid.uuid4(), version=self.diag.version_edicion, parte_id=parte.pk,
-                cantidad='2', unidad='unidad', condicion='Daño observado QA', accion='EVALUAR', fotografias=foto_pieza()))
+                cantidad='2', unidad='unidad', condicion='Daño observado QA', accion='REEMPLAZAR', fotografias=foto_pieza()))
         self.assertEqual(response.status_code, 200, response.content)
         return self.diag.piezas.get()
 
@@ -95,14 +95,14 @@ class PlanoTrabajoTests(TrabajoFixture, TestCase):
         pieza_id = planos.guardar_seleccion(usuario=self.taller, empresa=self.empresa,
             diagnostico_id=self.diag.pk, version=self.diag.version_edicion, clave=uuid.uuid4(),
             datos=dict(origen='BIBLIOTECA', parte_id=parte.pk, posicion_plano_id=punto.pk,
-                cantidad='1', unidad='unidad', condicion='Daño QA', accion='EVALUAR'))
+                cantidad='1', unidad='unidad', condicion='Daño QA', accion='REEMPLAZAR'))
         pieza = self.diag.piezas.get(pk=pieza_id)
         self.assertTrue(pieza.snapshot['plano']['provisional'])
         self.diag.refresh_from_db()
         planos.guardar_seleccion(usuario=self.taller, empresa=self.empresa,
             diagnostico_id=self.diag.pk, version=self.diag.version_edicion, clave=uuid.uuid4(),
             datos=dict(origen='BIBLIOTECA', parte_id=otra.pk, cantidad='1', unidad='unidad',
-                condicion='Revisión QA', accion='EVALUAR'))
+                condicion='Revisión QA', accion='REEMPLAZAR'))
         self.assertIsNone(self.diag.piezas.get(parte=otra).posicion_plano_id)
         for change in ({'pagina':2}, {'x':'NaN'}, {'parte':999999}):
             invalidas = [dict(posiciones[0], **change)]
@@ -161,7 +161,7 @@ class PlanoTrabajoTests(TrabajoFixture, TestCase):
         planos.guardar_seleccion(usuario=self.taller, empresa=self.empresa, diagnostico_id=self.diag.pk,
             version=self.diag.version_edicion, clave=uuid.uuid4(), pieza_id=pieza.pk,
             datos=dict(origen='BIBLIOTECA', parte_id=parte.pk, cantidad='2', unidad='unidad',
-                condicion='Daño observado QA', accion='EVALUAR'), fotografias=[foto_pieza(), foto_pieza()])
+                condicion='Daño observado QA', accion='REEMPLAZAR'), fotografias=[foto_pieza(), foto_pieza()])
         self.assertEqual(pieza.fotografias.get().pk, foto.pk)
         self.assertEqual(Documento.objects.count(), documentos)
         self.diag.refresh_from_db()

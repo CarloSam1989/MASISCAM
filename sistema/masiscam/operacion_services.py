@@ -700,8 +700,8 @@ def generar_documento(emision_id):
                 fotos.append((item,f.read()))
     data=construir_documento(em.snapshot,fotos)
     with transaction.atomic():
-        exp=ExpedienteMantenimiento.objects.select_for_update().get(pk=em.expediente_id)
-        em=EmisionOperativa.objects.select_for_update().get(pk=emision_id)
+        exp=ExpedienteMantenimiento.objects.select_for_update(of=("self",),no_key=True).get(pk=em.expediente_id)
+        em=EmisionOperativa.objects.select_for_update(of=("self",),no_key=True).get(pk=emision_id)
         if em.documento_id:
             verificar_copia_persistente(em.documento)
             return em.documento_id

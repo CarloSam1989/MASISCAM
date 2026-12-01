@@ -12,6 +12,7 @@ from . import tecnica_services as t, operacion_services as o
 from .models import (SolicitudRepuestos, AdquisicionRepuesto, EnvioRepuestos, DetalleEnvio,
     ConfirmacionEnvio, RecepcionLineaEnvio, Diagnostico, PiezaRequerida, Documento)
 from .recepcion_services import _hash, verificar_copia_persistente, evento
+from .concurrencia import reintentar_deadlock
 
 LECTORES = {'TALLER', 'OFICINA', 'ADMIN'}
 
@@ -41,6 +42,7 @@ def aprobacion_conjunta_vigente(propuesta):
         and revision.snapshot==fuentes_revision_conjunta(propuesta))
 
 
+@reintentar_deadlock
 @transaction.atomic
 def revisar_expediente(*,usuario,empresa,expediente_id,diagnostico_id,propuesta_id,decision,motivo='',destino='AMBOS',clave):
     from .models import RevisionAdministrativa,Diagnostico
@@ -488,41 +490,68 @@ def snapshot_final(exp):
     return json.loads(json.dumps(rows,default=str))
 
 
+@reintentar_deadlock
+def _reservar_final(cal,corregir):
+    """Transacción breve: reserva (o recupera por clave) el informe final. Idempotente: la clave fija la reserva."""
+    from . import cierre_services as cierre
+    with transaction.atomic():
+        exp=cierre.expediente(cal.tecnico,cal.expediente.empresa,cal.expediente_id,{'TALLER'},True)
+        key=uuid.uuid5(uuid.NAMESPACE_URL,f'masiscam:final:calibracion:{cal.pk}')
+        em=exp.informes_finales.filter(clave=key).first()
+        if corregir:
+            # ADMINISTRADOR observó el informe: TALLER prepara una versión nueva (la observada se conserva); reintentos reutilizan la misma reserva.
+            previo=exp.informes_finales.order_by('-version').first()
+            if not previo or previo.estado!='OBSERVADO': raise ValidationError('Solo se prepara una nueva versión después de una observación de ADMINISTRADOR.')
+            key=uuid.uuid5(uuid.NAMESPACE_URL,f'masiscam:final:calibracion:{cal.pk}:version:{previo.version+1}')
+            em=exp.informes_finales.filter(clave=key).first()
+            if not em:
+                em=cierre.reservar(usuario=cal.tecnico,empresa=exp.empresa,expediente_id=exp.pk,clave=key,nueva_version=True,
+                    motivo='Corrección tras la observación de ADMINISTRADOR: '+previo.revision.motivo)
+        elif not em:
+            prev=exp.informes_finales.order_by('-version').first()
+            nueva=bool(prev and prev.huella!=t._digest(cierre.snapshot(exp,cierre.formato(prev))))   # un informe histórico se compara en su propio formato
+            em=cierre.reservar(usuario=cal.tecnico,empresa=exp.empresa,expediente_id=exp.pk,
+                clave=key,nueva_version=nueva,motivo='Fuentes aprobadas actualizadas tras revisión de calibración' if nueva else '')
+        return em
+
+
+@reintentar_deadlock
+def _auditar_final(cal,em):
+    """Transacción breve: una sola auditoría de generación automática por informe (verifica antes de escribir)."""
+    from .models import Auditoria
+    with transaction.atomic():
+        exp=em.expediente
+        if not Auditoria.objects.filter(expediente=exp,accion='FINAL_GENERACION_AUTOMATICA',detalle__informe=em.pk).exists():
+            decision=getattr(cal,'decision',None)
+            evento(exp,decision.responsable if decision else cal.tecnico,'FINAL_GENERACION_AUTOMATICA',informe=em.pk,
+                calibracion=cal.pk,aprobacion=decision.pk if decision else None,responsable_datos=cal.tecnico_id,
+                automatica=True)
+
+
 def generar_final_automatico(calibracion_id, propagar=False, corregir=False):
-    from .models import Calibracion,Auditoria
+    """Reserva → PDF → auditoría en transacciones separadas y breves.
+
+    Antes todo ocurría en una sola transacción que mantenía bloqueados el expediente y el equipo mientras se construía el PDF
+    (y chocaba con la sincronización de Drive). Ahora el PDF se construye sin transacción abierta y cada fase es idempotente:
+    un reintento reutiliza la reserva (misma clave) y ``cierre.generar`` devuelve el documento ya guardado.
+    """
+    from .models import Calibracion
     from . import cierre_services as cierre
     cal=Calibracion.objects.select_related('expediente__empresa','tecnico').get(pk=calibracion_id)
     if not SolicitudRepuestos.objects.filter(diagnostico_id=cal.diagnostico_id).exists(): return
     try:
-        with transaction.atomic():
-            exp=cierre.expediente(cal.tecnico,cal.expediente.empresa,cal.expediente_id,{'TALLER'},True)
-            key=uuid.uuid5(uuid.NAMESPACE_URL,f'masiscam:final:calibracion:{cal.pk}')
-            em=exp.informes_finales.filter(clave=key).first()
-            if corregir:
-                # ADMINISTRADOR observó el informe: TALLER prepara una versión nueva (la observada se conserva); reintentos reutilizan la misma reserva.
-                previo=exp.informes_finales.order_by('-version').first()
-                if not previo or previo.estado!='OBSERVADO': raise ValidationError('Solo se prepara una nueva versión después de una observación de ADMINISTRADOR.')
-                key=uuid.uuid5(uuid.NAMESPACE_URL,f'masiscam:final:calibracion:{cal.pk}:version:{previo.version+1}')
-                em=exp.informes_finales.filter(clave=key).first()
-                if not em:
-                    em=cierre.reservar(usuario=cal.tecnico,empresa=exp.empresa,expediente_id=exp.pk,clave=key,nueva_version=True,
-                        motivo='Corrección tras la observación de ADMINISTRADOR: '+previo.revision.motivo)
-            elif not em:
-                prev=exp.informes_finales.order_by('-version').first()
-                nueva=bool(prev and prev.huella!=t._digest(cierre.snapshot(exp,cierre.formato(prev))))   # un informe histórico se compara en su propio formato
-                em=cierre.reservar(usuario=cal.tecnico,empresa=exp.empresa,expediente_id=exp.pk,
-                    clave=key,nueva_version=nueva,motivo='Fuentes aprobadas actualizadas tras revisión de calibración' if nueva else '')
-            cierre.generar(em.pk)
-            if not Auditoria.objects.filter(expediente=exp,accion='FINAL_GENERACION_AUTOMATICA',detalle__informe=em.pk).exists():
-                decision=getattr(cal,'decision',None)
-                evento(exp,decision.responsable if decision else cal.tecnico,'FINAL_GENERACION_AUTOMATICA',informe=em.pk,
-                    calibracion=cal.pk,aprobacion=decision.pk if decision else None,responsable_datos=cal.tecnico_id,
-                    automatica=True)
-            return em
+        em=_reservar_final(cal,corregir)
+        cierre.generar(em.pk)
+        em=type(em).objects.select_related('expediente').get(pk=em.pk)
+        _auditar_final(cal,em)
+        return em
     except Exception as error:
         if propagar:
             if isinstance(error,(ValidationError,PermissionDenied)): raise
-            raise ValidationError('No se pudo generar el PDF. Las fuentes y aprobaciones se conservan; puede reintentar la generación.') from error
+            import logging,uuid as _uuid
+            seguimiento=_uuid.uuid4().hex[:12]
+            logging.getLogger(__name__).exception('Fallo al generar el informe final, calibración %s (seguimiento %s)',cal.pk,seguimiento)
+            raise ValidationError(f'No se pudo generar el PDF. Las fuentes y aprobaciones se conservan; puede reintentar la generación. Código de seguimiento: {seguimiento}.') from error
         # Approval stays valid even if generation needs retry; the wizard exposes the blocker.
         import logging
         logging.getLogger(__name__).exception('Informe automático pendiente de reintento, calibración %s',cal.pk)

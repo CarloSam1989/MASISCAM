@@ -6,6 +6,7 @@ from django.core.files.base import ContentFile
 from django.db import transaction
 from django.utils import timezone
 from . import tecnica_services as t, operacion_services as o, calibracion_services as c
+from .concurrencia import reintentar_deadlock
 from .models import (InformeFinal,RevisionInformeFinal,CierreExpediente,ExpedienteMantenimiento,
     Calibracion,Documento,ConfirmacionRecepcion,RecepcionRepuesto,ActividadReparacion,EvidenciaOperativa,
     EmisionCalibracion,EmisionOperativa)
@@ -20,7 +21,7 @@ def autorizar(user,empresa,roles=None,exp=None):
 
 def expediente(user,empresa,pk,roles=None,lock=False):
     autorizar(user,empresa,roles)
-    qs=ExpedienteMantenimiento.objects.select_for_update() if lock else ExpedienteMantenimiento.objects.all()
+    qs=ExpedienteMantenimiento.objects.select_for_update(of=("self",),no_key=True) if lock else ExpedienteMantenimiento.objects.all()
     exp=qs.filter(pk=pk,empresa=empresa).first()
     if not exp: raise PermissionDenied('Expediente no disponible.')
     if lock:
@@ -188,6 +189,7 @@ def vigente(informe):
         raise ValidationError('Fuentes modificadas o aprobaciones retiradas; requiere nueva versión y revisión.')
 
 
+@reintentar_deadlock
 @transaction.atomic
 def reservar(*,usuario,empresa,expediente_id,clave,nueva_version=False,motivo=''):
     exp=expediente(usuario,empresa,expediente_id,{'OFICINA', 'TALLER'},True)
@@ -232,9 +234,16 @@ def generar(informe_id):
         with doc.archivo.open('rb') as f: hoja=f.read()
         if doc.hash_sha256!=origen['hash'] or hashlib.sha256(hoja).hexdigest()!=origen['hash']: raise ValidationError('Hoja de calibración alterada.')
     data=construir_informe(dict(em.snapshot,version=em.version),photos,documento_calibracion=hoja)
+    return _guardar_final(informe_id,data)
+
+
+@reintentar_deadlock
+def _guardar_final(informe_id,data):
+    """Transacción breve de escritura: el PDF ya está construido; verifica si otro proceso ya guardó el documento antes de crear uno."""
     with transaction.atomic():
-        exp=ExpedienteMantenimiento.objects.select_for_update().get(pk=em.expediente_id)
-        em=InformeFinal.objects.select_for_update().get(pk=informe_id)
+        em=InformeFinal.objects.select_related('expediente').get(pk=informe_id)
+        exp=ExpedienteMantenimiento.objects.select_for_update(of=("self",),no_key=True).get(pk=em.expediente_id)
+        em=InformeFinal.objects.select_for_update(of=("self",),no_key=True).get(pk=informe_id)
         if em.documento_id:
             verificar_copia_persistente(em.documento);return em.documento_id
         abierto(exp);vigente(em)
@@ -259,6 +268,7 @@ def autores(em):
     return ids
 
 
+@reintentar_deadlock
 @transaction.atomic
 def revisar(*,usuario,empresa,informe_id,clave,decision,motivo):
     em=InformeFinal.objects.get(pk=informe_id)
@@ -278,6 +288,7 @@ def revisar(*,usuario,empresa,informe_id,clave,decision,motivo):
     return obj
 
 
+@reintentar_deadlock
 @transaction.atomic
 def cerrar(*,usuario,empresa,informe_id,clave,motivo):
     em=InformeFinal.objects.get(pk=informe_id)

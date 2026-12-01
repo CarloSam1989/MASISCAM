@@ -155,7 +155,7 @@ def producto_listado(request, tipo):
         if estado not in {Equipo.Estado.ACTIVO, Equipo.Estado.INACTIVO} or not equipo_id.isdecimal() or len(equipo_id) > 18:
             return HttpResponse("Solicitud no valida", status=400)
         with transaction.atomic():
-            equipo = get_object_or_404(base.select_for_update(), pk=int(equipo_id))
+            equipo = get_object_or_404(base.select_for_update(of=("self",),no_key=True), pk=int(equipo_id))
             anterior=equipo.estado
             base.filter(pk=equipo.pk).update(estado=estado)
             if anterior!=estado:
@@ -392,7 +392,7 @@ def registro_crear(request, pk):
         return _render_ficha(request, equipo, registro_form=form, status=400)
     archivos = form.cleaned_data["archivos"]
     with transaction.atomic():
-        Empresa.objects.select_for_update().order_by("pk").first()
+        Empresa.objects.select_for_update(of=("self",),no_key=True).order_by("pk").first()
         validar_equipo_operativo(equipo,bloquear=True)
         registro, creado = RegistroEquipo.objects.get_or_create(
             equipo=equipo, clave_creacion=form.cleaned_data["clave_creacion"],
@@ -431,7 +431,7 @@ def registro_reintentar(request, pk, registro_pk):
             "pendientes": registro.archivos.exclude(estado=ArchivoRegistro.Estado.DISPONIBLE),
         }, status=400 if request.method == "POST" else 200)
     with transaction.atomic():
-        registro = RegistroEquipo.objects.select_for_update().get(pk=registro_pk, equipo=equipo)
+        registro = RegistroEquipo.objects.select_for_update(of=("self",),no_key=True).get(pk=registro_pk, equipo=equipo)
         registrar_archivos(registro, form.cleaned_data["archivos"])
     if not registro.drive_folder_id or registro.drive_error:
         encolar_carpeta_registro(registro.pk)
@@ -460,8 +460,8 @@ def registro_editar(request, pk, registro_pk):
     form = RegistroFechaForm(request.POST if request.method == "POST" else None, instance=registro)
     if request.method == "POST" and form.is_valid():
         with transaction.atomic():
-            Empresa.objects.select_for_update().order_by("pk").first()
-            registro = RegistroEquipo.objects.select_for_update().get(pk=registro_pk, equipo=equipo)
+            Empresa.objects.select_for_update(of=("self",),no_key=True).order_by("pk").first()
+            registro = RegistroEquipo.objects.select_for_update(of=("self",),no_key=True).get(pk=registro_pk, equipo=equipo)
             anterior = registro.fecha
             registro.fecha = form.cleaned_data["fecha"]
             registro.save(update_fields=["fecha"])
@@ -496,8 +496,8 @@ def registro_eliminar(request, pk, registro_pk):
         with transaction.atomic():
             # Same lock and order as folder creation: deletion cannot race a retry.
             from accounts.models import Empresa
-            Empresa.objects.select_for_update().order_by("pk").first()
-            registro = RegistroEquipo.objects.select_for_update().select_related("equipo").get(
+            Empresa.objects.select_for_update(of=("self",),no_key=True).order_by("pk").first()
+            registro = RegistroEquipo.objects.select_for_update(of=("self",),no_key=True).select_related("equipo").get(
                 pk=registro_pk, equipo=equipo)
             servicio = GoogleDriveService()
             carpeta = servicio.validar_carpeta_registro_eliminable(registro)

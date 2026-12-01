@@ -57,7 +57,7 @@ def confirmar_recepcion(*, usuario, empresa, expediente_id, clave, placa,
                    placa_hash=_hash(foto_placa) if foto_placa else None)
     huella = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     with transaction.atomic():
-        exp = ExpedienteMantenimiento.objects.select_for_update().filter(pk=expediente_id, empresa=empresa).first()
+        exp = ExpedienteMantenimiento.objects.select_for_update(of=("self",),no_key=True).filter(pk=expediente_id, empresa=empresa).first()
         if not exp or exp.registro.equipo.proyecto.empresa_id != empresa.pk:
             raise PermissionDenied("Expediente fuera del ámbito autorizado.")
         from .recepcion_services import autorizar_expediente

@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.base import ContentFile
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Max, Q
 from django.utils import timezone
 
@@ -65,7 +65,7 @@ def expediente_autorizado(usuario, empresa, pk, roles=None, lock=False):
     autorizar_tecnica(usuario, empresa, roles)
     qs = ExpedienteMantenimiento.objects.all()
     if lock:
-        qs = qs.select_for_update()
+        qs = qs.select_for_update(of=("self",),no_key=True)
     exp = qs.filter(pk=pk, empresa=empresa).first()
     if not exp:
         raise PermissionDenied('Expediente no disponible.')
@@ -340,8 +340,10 @@ def guardar_archivo(*, usuario, empresa, proyecto, archivo, categoria, equipo=No
     validator.cleaned_data={'archivo':archivo}
     validator.clean_archivo()
     digest = _hash(archivo)
-    existing = Documento.objects.filter(proyecto=proyecto, hash_sha256=digest).exclude(estado_sincronizacion='ARCHIVADO').first()
-    if existing:
+    def reutilizar():
+        existing = Documento.objects.filter(proyecto=proyecto, hash_sha256=digest).exclude(estado_sincronizacion='ARCHIVADO').first()
+        if not existing:
+            return None
         if rol and rol.rol == 'TALLER' and existing.equipo_id != equipo.pk:
             raise PermissionDenied('Documento de otro equipo.')
         # Reuse only documents already under technical control. Legacy/public
@@ -352,13 +354,27 @@ def guardar_archivo(*, usuario, empresa, proyecto, archivo, categoria, equipo=No
             raise ValidationError('Documento existente: incorpórelo mediante selección autorizada, sin duplicarlo.')
         documento_valido(existing, empresa)
         return existing
+    existing = reutilizar()
+    if existing:
+        return existing
     doc = Documento(proyecto=proyecto,equipo=equipo,categoria=categoria,titulo=archivo.name[:200],
         nombre_original=archivo.name[:255], tipo_mime=archivo.content_type,tamano=archivo.size,
         hash_sha256=digest,subido_por=usuario,publico=False)
     from pathlib import Path
     doc.archivo.save(f'tecnica-{uuid.uuid4().hex}{Path(archivo.name).suffix.lower()}',archivo,save=False)
     verificar_copia_persistente(doc)
-    doc.save()
+    try:
+        with transaction.atomic():
+            doc.save()
+    except IntegrityError:
+        # Otra solicitud simultánea guardó el mismo documento (restricción única proyecto+hash): no se duplica ni se devuelve 500.
+        # Se descarta la copia huérfana de esta solicitud y se aplican las mismas reglas de reutilización.
+        try: doc.archivo.storage.delete(doc.archivo.name)
+        except Exception: pass
+        existing = reutilizar()
+        if existing:
+            return existing
+        raise
     return doc
 
 
@@ -452,8 +468,19 @@ def enviar_revision(*,usuario,empresa,tipo,revision_id,version,clave):
     if model is Diagnostico:
         if not obj.inspeccion.enviado_en:
             raise ValidationError('Complete y envíe los detalles técnicos de inspección antes de enviar el diagnóstico.')
-        if obj.repuestos not in {'REQUERIDOS','SIN_REPUESTOS'} or (obj.repuestos=='REQUERIDOS') != obj.piezas.exists():
-            errors['repuestos']='Registre piezas requeridas o declare que no se requieren; la lista debe coincidir.'
+        # Componentes seleccionados para evaluar, reparar o reutilizar NO son repuestos. Se consideran repuestos las piezas con acción
+        # REEMPLAZAR y las de texto libre heredado (conservador: ante la duda se exige declararlas).
+        sustituciones=[p for p in obj.piezas.order_by('pk') if (p.accion or '').strip().upper() not in {'EVALUAR','REPARAR','REUTILIZAR'}]
+        nombre=lambda p:f'«{p.numero_parte or p.descripcion[:40]}»'
+        if obj.repuestos not in {'REQUERIDOS','SIN_REPUESTOS'}:
+            errors['repuestos']='Indique explícitamente si se requieren repuestos o no.'
+        elif obj.repuestos=='SIN_REPUESTOS' and sustituciones:
+            errors['repuestos']=('Declaró que no se requieren repuestos, pero estas piezas están marcadas para reemplazo: '
+                +', '.join(nombre(p) for p in sustituciones)+'. Cambie su acción a evaluar, reparar o reutilizar, o declare que se requieren repuestos.')
+        elif obj.repuestos=='REQUERIDOS' and not sustituciones:
+            errors['repuestos']=('Declaró que se requieren repuestos, pero ninguna pieza está marcada para reemplazo'
+                +(' (seleccionadas: '+', '.join(nombre(p) for p in obj.piezas.order_by('pk'))+')' if obj.piezas.exists() else ' y no hay piezas seleccionadas')
+                +'. Marque la acción «Reemplazar» en las piezas que se deben sustituir o declare que no se requieren repuestos.')
         for p in obj.piezas.select_related('parte__referencia__documento'):
             etiqueta=f'Pieza «{p.numero_parte or p.descripcion[:40]}»'
             try:
@@ -779,7 +806,7 @@ def agregar_pieza(*,usuario,empresa,diagnostico_id,version,clave,datos,pieza_id=
 
 def _liblock(usuario,empresa,roles=None):
     autorizar_tecnica(usuario,empresa,roles or {'ADMIN'})
-    Empresa.objects.select_for_update().get(pk=empresa.pk,activa=True)
+    Empresa.objects.select_for_update(of=("self",),no_key=True).get(pk=empresa.pk,activa=True)
 
 
 def _libretry(empresa,clave,accion,payload):
@@ -1100,8 +1127,8 @@ def generar_informe(emision_id):
             fotos.append((item,stream.read()))
     pdf=construir_informe(em.snapshot,fotos)
     with transaction.atomic():
-        exp=ExpedienteMantenimiento.objects.select_for_update().get(pk=em.expediente_id)
-        em=EmisionInformeTecnico.objects.select_for_update().get(pk=emision_id)
+        exp=ExpedienteMantenimiento.objects.select_for_update(of=("self",),no_key=True).get(pk=em.expediente_id)
+        em=EmisionInformeTecnico.objects.select_for_update(of=("self",),no_key=True).get(pk=emision_id)
         if em.documento_id:
             verificar_copia_persistente(em.documento)
             return em.documento_id

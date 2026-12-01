@@ -115,7 +115,7 @@ def puede_auditar_inactivos(request):
 def validar_equipo_operativo(equipo, bloquear=False):
     if bloquear:
         from .models import Equipo
-        equipo=Equipo.objects.select_for_update().get(pk=equipo.pk)
+        equipo=Equipo.objects.select_for_update(of=("self",),no_key=True).get(pk=equipo.pk)
     if equipo.estado == 'INACTIVO':
         raise PermissionDenied('Equipo inactivo: solo admite consulta histórica autorizada y reactivación administrativa.')
 

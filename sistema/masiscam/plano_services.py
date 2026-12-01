@@ -40,9 +40,9 @@ def corregir_plano_trabajo(*, usuario, empresa, referencia_id, clave, archivo):
     if not ref.expediente_trabajo_id:
         raise PermissionDenied('La corrección requiere un plano de trabajo propio.')
     from accounts.models import Empresa
-    Empresa.objects.select_for_update().get(pk=empresa.pk)
+    Empresa.objects.select_for_update(of=("self",),no_key=True).get(pk=empresa.pk)
     exp = tecnica.expediente_autorizado(usuario, empresa, ref.expediente_trabajo_id, {'TALLER'}, True)
-    ref = ReferenciaTecnica.objects.select_for_update().get(pk=ref.pk)
+    ref = ReferenciaTecnica.objects.select_for_update(of=("self",),no_key=True).get(pk=ref.pk)
     payload = dict(referencia=ref.pk, hash=_hash(archivo))
     old = tecnica._retry(exp, clave, 'PLANO_TRABAJO_CORREGIDO', payload)
     if old:
@@ -75,7 +75,7 @@ def decidir_plano_trabajo(*, usuario, empresa, referencia_id, clave, revision, d
     if not ref.expediente_trabajo_id or ref.tipo != 'PLANO':
         raise PermissionDenied('La revisión requiere el plano de un expediente.')
     exp = tecnica.expediente_autorizado(usuario, empresa, ref.expediente_trabajo_id, {'ADMIN'}, True)
-    ref = ReferenciaTecnica.objects.select_for_update().get(pk=ref.pk)
+    ref = ReferenciaTecnica.objects.select_for_update(of=("self",),no_key=True).get(pk=ref.pk)
     payload = dict(referencia=ref.pk, revision=str(revision), decision=decision, motivo=motivo.strip())
     if tecnica._libretry(empresa, clave, 'PLANO_DECIDIDO', payload):
         return ref
@@ -252,7 +252,7 @@ def guardar_mapa(*, usuario, empresa, referencia_id, base_version, posiciones, c
         tecnica._liblock(usuario, empresa, {'ADMIN', 'OFICINA'})
         if rol.rol == 'OFICINA' and ((ref.estado != 'BORRADOR' and not activacion) or ref.expediente_trabajo_id):
             raise PermissionDenied('OFICINA solo configura planos de biblioteca en borrador.')
-    ref = ReferenciaTecnica.objects.select_for_update().get(pk=ref.pk, empresa=empresa)
+    ref = ReferenciaTecnica.objects.select_for_update(of=("self",),no_key=True).get(pk=ref.pk, empresa=empresa)
     payload = dict(referencia=ref.pk, base=base_version, posiciones=posiciones)
     old = tecnica._libretry(empresa, clave, 'PLANO_MAPA_CREADO', payload)
     if old:
@@ -311,11 +311,11 @@ def guardar_posicion_trabajo(*, usuario, empresa, referencia_id, diagnostico_id,
     """Un gesto manual guarda componente, mapa versionado y selección en conjunto."""
     from accounts.models import Empresa
     tecnica.autorizar_tecnica(usuario, empresa, {'TALLER'})
-    Empresa.objects.select_for_update().get(pk=empresa.pk)
+    Empresa.objects.select_for_update(of=("self",),no_key=True).get(pk=empresa.pk)
     diag = Diagnostico.objects.get(pk=diagnostico_id)
     exp = tecnica.expediente_autorizado(usuario, empresa, diag.expediente_id, {'TALLER'}, True)
     diag.refresh_from_db()
-    ref = ReferenciaTecnica.objects.select_for_update().get(pk=referencia_id, empresa=empresa, tipo='PLANO')
+    ref = ReferenciaTecnica.objects.select_for_update(of=("self",),no_key=True).get(pk=referencia_id, empresa=empresa, tipo='PLANO')
     if not (tecnica.plano_de_trabajo(ref, exp) or
             ref.estado == 'PUBLICADA' and ref.aplicabilidades.filter(equipo=exp.registro.equipo, activa=True).exists()):
         raise PermissionDenied('Plano ajeno o sin aplicabilidad a este equipo.')
@@ -339,7 +339,7 @@ def guardar_posicion_trabajo(*, usuario, empresa, referencia_id, diagnostico_id,
     # La versión del mapa del cliente ya se validó. Si este expediente ya tiene su borrador de trabajo sobre este
     # plano (abierto otra vez desde el catálogo o desde otra pestaña), se continúa sobre él en lugar de bifurcar de nuevo.
     if operacion == 'guardar' and ref.estado == 'PUBLICADA':
-        borrador = ReferenciaTecnica.objects.select_for_update().filter(empresa=empresa, expediente_trabajo=exp,
+        borrador = ReferenciaTecnica.objects.select_for_update(of=("self",),no_key=True).filter(empresa=empresa, expediente_trabajo=exp,
             estado='BORRADOR', sustituye=ref).order_by('-revision').first()
         if borrador:
             origen = mapa.posiciones.select_related('parte').filter(pk=punto_id).first() if mapa and punto_id else None
@@ -898,11 +898,11 @@ def eliminar_plano(*, usuario, empresa, referencia_id, clave):
         previo = tecnica._libretry(empresa, clave, 'BIBLIOTECA_PLANO_ELIMINADO', payload)
         if previo is not None:
             return None
-        ref = ReferenciaTecnica.objects.select_for_update().select_related('documento').filter(
+        ref = ReferenciaTecnica.objects.select_for_update(of=("self",),no_key=True).select_related('documento').filter(
             pk=referencia_id, empresa=empresa).exclude(pk__in=tecnica.referencias_en_baja(empresa)).first()
         if not ref:
             raise ValidationError('El plano ya no existe o no pertenece a esta empresa.')
-        grupo = list(ReferenciaTecnica.objects.select_for_update().select_related('documento').filter(
+        grupo = list(ReferenciaTecnica.objects.select_for_update(of=("self",),no_key=True).select_related('documento').filter(
             empresa=empresa, codigo=ref.codigo, tipo=ref.tipo, expediente_trabajo__isnull=True, revision__lte=ref.revision)
             .exclude(pk__in=tecnica.referencias_en_baja(empresa)).order_by('-revision'))
         if ref.expediente_trabajo_id:

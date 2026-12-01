@@ -12,6 +12,7 @@ from django.db import IntegrityError,transaction
 from django.db.models import Max,Q,OuterRef,Subquery
 from django.utils import timezone
 from . import tecnica_services as t
+from .concurrencia import reintentar_deadlock
 from . import operacion_services as o
 from .models import (PlantillaCalibracion,ValidacionPlantillaCalibracion,AplicabilidadCalibracion,
     Calibracion,MedicionCalibracion,EvidenciaCalibracion,DecisionCalibracion,EmisionCalibracion,ToleranciaCalibracion,
@@ -902,6 +903,7 @@ def guardar_formato(*,usuario,empresa,calibracion_id,version,clave,datos,medicio
         return Calibracion.objects.get(pk=c.pk)
 
 
+@reintentar_deadlock
 @transaction.atomic
 def medir(*,usuario,empresa,calibracion_id,version,clave,punto,valor,observaciones=''):
     c=Calibracion.objects.get(pk=calibracion_id)
@@ -957,6 +959,7 @@ def evidencia(*,usuario,empresa,calibracion_id,version,clave,clase,leyenda,archi
     return obj
 
 
+@reintentar_deadlock
 @transaction.atomic
 def enviar(*,usuario,empresa,calibracion_id,version,clave):
     c=Calibracion.objects.get(pk=calibracion_id)
@@ -999,6 +1002,7 @@ def _autores(c):
     return authors
 
 
+@reintentar_deadlock
 @transaction.atomic
 def decidir(*,usuario,empresa,calibracion_id,clave,decision,motivo,evaluaciones):
     c=Calibracion.objects.get(pk=calibracion_id)
@@ -1061,6 +1065,7 @@ def snapshot(c):
         evidencias=[dict(documento=e.documento_id,hash=e.documento.hash_sha256,clase=e.clase,leyenda=e.leyenda) for e in c.evidencias.select_related('documento').order_by('pk')])
 
 
+@reintentar_deadlock
 @transaction.atomic
 def reservar_informe(*,usuario,empresa,calibracion_id,clave,nueva_version=False,motivo=''):
     c=Calibracion.objects.get(pk=calibracion_id)
@@ -1105,8 +1110,8 @@ def generar_informe(emision_id):
                 fotos.append((item,f.read()))
     data=construir_informe(dict(em.snapshot,version=em.version,huella=em.huella),fotos)
     with transaction.atomic():
-        exp=ExpedienteMantenimiento.objects.select_for_update().get(pk=em.calibracion.expediente_id)
-        em=EmisionCalibracion.objects.select_for_update().get(pk=emision_id)
+        exp=ExpedienteMantenimiento.objects.select_for_update(of=("self",),no_key=True).get(pk=em.calibracion.expediente_id)
+        em=EmisionCalibracion.objects.select_for_update(of=("self",),no_key=True).get(pk=emision_id)
         if em.documento_id:
             verificar_copia_persistente(em.documento);return em.documento_id
         c=Calibracion.objects.get(pk=em.calibracion_id)

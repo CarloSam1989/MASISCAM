@@ -13,10 +13,10 @@ FOLDER = "application/vnd.google-apps.folder"
 
 @transaction.atomic
 def renumerar(equipo_id, tipo, forzar=False):
-    Empresa.objects.select_for_update().order_by("pk").first()
+    Empresa.objects.select_for_update(of=("self",),no_key=True).order_by("pk").first()
     # The optional reverse OneToOne filter adds a LEFT JOIN. PostgreSQL cannot
     # lock that nullable side; only the actual RegistroEquipo rows need locks.
-    registros = list(RegistroEquipo.objects.select_for_update(of=("self",)).filter(
+    registros = list(RegistroEquipo.objects.select_for_update(of=("self",),no_key=True).filter(
         equipo_id=equipo_id, tipo=tipo, expediente_mantenimiento__isnull=True).order_by("fecha", "pk"))
     cambio = any(r.secuencia != n for n, r in enumerate(registros, 1))
     if cambio:
@@ -122,7 +122,7 @@ def sincronizar_grupo(equipo_id, tipo):
     """Persist completed IDs on remote failure; a retry resumes the desired layout."""
     error = None
     with transaction.atomic():
-        Empresa.objects.select_for_update().order_by("pk").first()
+        Empresa.objects.select_for_update(of=("self",),no_key=True).order_by("pk").first()
         registros = renumerar(equipo_id, tipo)
         if not registros:
             return

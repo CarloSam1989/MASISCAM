@@ -489,7 +489,7 @@ class OficinaGestionTests(OficinaFixture,TestCase):
         self.assertTrue(snap['autorizacion']['responsable']); self.assertEqual(snap['tecnico']['piezas'][0]['cantidad'],str(self.pieza.cantidad))
         lector=PdfReader(BytesIO(em.documento.archivo.open('rb').read())); texto='\n'.join(p.extract_text() for p in lector.pages)
         for palabra in ('INFORME FINAL','Diagnóstico',self.pieza.descripcion[:15],'MANTENIMIENTO REALIZADO','Mantenimiento preventivo del reductor','Reductor mantenido y probado sin fugas',
-                'Hoja de calibración (elaborada por TALLER)','no se registran recepciones de repuestos en esta intervención','no condicionó el mantenimiento'): self.assertIn(palabra,texto,palabra)
+                'Hoja de calibración (elaborada por TALLER)','no se registran recepciones de repuestos en esta intervención','Lista informativa del diagnóstico'): self.assertIn(palabra,texto,palabra)
         self.assertGreaterEqual(sum(len(p.images) for p in lector.pages),1)   # la fotografía del mantenimiento va incrustada
         self.assertEqual(InformeFinal.objects.filter(expediente=self.exp).count(),1)
 
